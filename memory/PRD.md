@@ -1,31 +1,33 @@
 # Trap Studio Pro - PRD
 
 ## Problem Statement
-Create a professional trap beatmaker web + desktop application that generates complete trap instrumentals using user-imported sounds.
+Professional trap beatmaker web + desktop app. User-imported sounds only (silence mode if no samples). Full song structure, realistic trap patterns, FL Studio MIDI export, intelligent assistant.
 
 ## Architecture
-- Frontend: React + Shadcn UI
-- Backend: FastAPI (Python)
-- Database: MongoDB (web) / File-based JSON (desktop)
-- Audio: numpy/scipy, midiutil for MIDI
-- AI: emergentintegrations (web) / openai SDK (desktop) - conditional fallback
-- Desktop: Electron + electron-builder
+- Frontend: React + Shadcn + Craco (@ alias)
+- Backend: FastAPI + numpy/scipy audio
+- Database: MongoDB (web) / JSON file (desktop)
+- AI: emergentintegrations (web) / openai SDK (desktop)
+- Desktop: Electron or Browser mode
 
-## What's Implemented
-- [x] Audio engine with pro trap patterns, swing, velocity, humanization
-- [x] 10-track MIDI export (FL Studio compatible)
-- [x] Silence mode, Artist Presets, PRO mode, Multi-sample upload
-- [x] Intelligent Assistant (multi-gen, scoring, improve, partial regen)
-- [x] Desktop Electron project (build.bat, start-dev.bat, INSTALLATION.md)
-- [x] File-based DB for desktop (no MongoDB needed)
-- [x] **emergentintegrations removed from desktop deps** - replaced by conditional fallback to openai SDK
-- [x] requirements-desktop.txt without private dependencies
+## Implemented
+- [x] Professional audio engine (swing, velocity, humanization)
+- [x] 10-track MIDI export
+- [x] Silence mode, Artist Presets, PRO mode
+- [x] Intelligent Assistant (multi-gen x3, scoring, improve, partial regen)
+- [x] Desktop packaging (build-frontend.js, build.bat, start.bat)
+- [x] Fixed: emergentintegrations dependency removed for desktop
+- [x] Fixed: npm dependency conflicts (ajv, craco, visual-edits)
+- [x] Fixed: black screen (frontend build + static serving + diagnostic page)
 
-## Desktop Build (Windows)
-1. Install Python 3.10+ and Node.js 18+
-2. Clone project, run `desktop/build.bat`
-3. Installer .exe in `desktop/dist/`
-4. Optional: add OPENAI_API_KEY in backend/.env for AI compositions
+## Desktop Files
+- `desktop/build.bat` — One-click build (calls build-frontend.js)
+- `desktop/build-frontend.js` — Cleans deps, builds React, copies to static/
+- `desktop/start.bat` — Launch (Python server + browser auto-open)
+- `desktop/start-dev.bat` — Launch with Electron window
+- `desktop/main.js` — Electron with diagnostics, error logging, build detection
+- `backend/file_db.py` — File-based DB for desktop
+- `backend/requirements-desktop.txt` — Clean deps (no private packages)
 
 ## Backlog
 - P1: Mode "Qualite Max"

@@ -1,45 +1,25 @@
 @echo off
 chcp 65001 >nul
-title Trap Studio Pro
+title Trap Studio Pro - Electron
 color 0F
 
 echo.
-echo  TRAP STUDIO PRO - Lancement rapide
+echo  TRAP STUDIO PRO - Mode Electron
 echo.
 
-:: Python deps
-echo  [1/3] Dependances Python...
-cd /d "%~dp0..\backend"
-if exist "requirements-desktop.txt" (
-    pip install -r requirements-desktop.txt -q 2>nul
-) else (
-    pip install -r requirements.txt -q 2>nul
-)
-echo  [OK]
-
-:: Build frontend if needed
-echo  [2/3] Verification du frontend...
+:: Check frontend build
 if not exist "%~dp0..\backend\static\index.html" (
-    echo  Frontend non compile, build en cours...
-    cd /d "%~dp0..\frontend"
-    if not exist "node_modules" call npm install
-    set REACT_APP_BACKEND_URL=
-    call npm run build
-    if exist "%~dp0..\backend\static" rmdir /s /q "%~dp0..\backend\static"
-    mkdir "%~dp0..\backend\static"
-    xcopy /s /e /q /y "build\*" "%~dp0..\backend\static\" >nul
-    echo  Frontend compile !
-) else (
-    echo  Frontend deja compile [OK]
+    echo  Frontend non compile, lance build.bat d'abord
+    pause
+    exit /b 1
 )
 
-:: Electron deps
-echo  [3/3] Lancement...
+:: Install Electron if needed
 cd /d "%~dp0"
-if not exist "node_modules" call npm install
+if not exist "node_modules" (
+    echo  Installation d'Electron...
+    call npm install
+)
 
-echo.
-echo  Trap Studio Pro demarre...
-echo  (Ferme cette fenetre pour arreter)
-echo.
+echo  Lancement...
 call npm start
