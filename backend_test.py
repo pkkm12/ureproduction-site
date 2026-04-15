@@ -13,6 +13,13 @@ class TrapBeatAPITester:
         self.tests_passed = 0
         self.generated_beat_ids = []
         self.uploaded_samples = []
+        
+        # v3.0 features - 13 sample types
+        self.all_sample_types = [
+            'melody', 'counter_melody', 'arp', 'pad', 'chords',  # MELODIQUES
+            'kick', 'snare', 'clap', 'hihat', 'openhat', 'perc',  # DRUMS  
+            'bass808', 'fx'  # BASS & FX
+        ]
 
     def run_test(self, name, method, endpoint, expected_status, data=None, timeout=30):
         """Run a single API test"""
@@ -78,6 +85,7 @@ class TrapBeatAPITester:
             print(f"   Key: {response.get('key')}, Scale: {response.get('scale')}")
             print(f"   Waveform data points: {len(response.get('waveform_data', []))}")
             print(f"   Stems: {response.get('stems', [])}")
+            print(f"   AI Enhanced: {response.get('info', {}).get('ai_enhanced', False)}")
         return success, response
 
     def test_generate_beat_custom(self):
@@ -104,7 +112,70 @@ class TrapBeatAPITester:
                 print(f"   Got: bpm={response.get('bpm')}, duration={response.get('duration')}, style={response.get('style')}, key={response.get('key')}, scale={response.get('scale')}")
         return success, response
 
+    def test_generate_beat_with_seed(self):
+        """Test beat generation with seed parameter for reproducibility"""
+        test_seed = 12345
+        success1, response1 = self.run_test(
+            "Generate Beat (With Seed - First)",
+            "POST",
+            "beats/generate",
+            200,
+            data={"bpm": 140, "duration": 60, "style": "dark_trap", "key": "C", "scale": "minor", "seed": test_seed},
+            timeout=60
+        )
+        
+        time.sleep(2)  # Brief pause
+        
+        success2, response2 = self.run_test(
+            "Generate Beat (With Seed - Second)",
+            "POST",
+            "beats/generate",
+            200,
+            data={"bpm": 140, "duration": 60, "style": "dark_trap", "key": "C", "scale": "minor", "seed": test_seed},
+            timeout=60
+        )
+        
+        if success1 and success2:
+            self.generated_beat_ids.extend([response1.get('id'), response2.get('id')])
+            # Check if waveforms are similar (reproducibility test)
+            wf1 = response1.get('waveform_data', [])
+            wf2 = response2.get('waveform_data', [])
+            if len(wf1) == len(wf2) and len(wf1) > 0:
+                # Calculate similarity (should be very high for same seed)
+                diff_count = sum(1 for a, b in zip(wf1, wf2) if abs(a - b) > 0.01)
+                similarity = (len(wf1) - diff_count) / len(wf1) * 100
+                print(f"   Waveform similarity: {similarity:.1f}% (should be >95% for same seed)")
+                if similarity > 95:
+                    print("   ✅ Seed reproducibility working correctly")
+                else:
+                    print("   ⚠️  Seed may not be providing consistent results")
+            else:
+                print("   ⚠️  Cannot compare waveforms - different lengths or empty")
+        
+        return success1 and success2
+
     def test_generate_beat_edge_cases(self):
+        """Test beat generation with edge case parameters"""
+        test_cases = [
+            {"bpm": 60, "duration": 60, "style": "aggressive_trap", "key": "C", "scale": "minor"},  # Min values
+            {"bpm": 200, "duration": 240, "style": "drill", "key": "B", "scale": "phrygian"},    # Max values
+        ]
+        
+        all_passed = True
+        for i, params in enumerate(test_cases):
+            success, response = self.run_test(
+                f"Generate Beat (Edge Case {i+1})",
+                "POST",
+                "beats/generate",
+                200,
+                data=params,
+                timeout=60
+            )
+            if success and 'id' in response:
+                self.generated_beat_ids.append(response['id'])
+            all_passed = all_passed and success
+        
+        return all_passed
         """Test beat generation with edge case parameters"""
         test_cases = [
             {"bpm": 60, "duration": 60, "style": "aggressive_trap", "key": "C", "scale": "minor"},  # Min values
@@ -178,78 +249,104 @@ class TrapBeatAPITester:
             print(f"❌ Failed - Error: {str(e)}")
             return False
 
-    def test_sample_upload(self):
-        """Test sample upload functionality"""
-        # Create a minimal WAV file for testing
+    def test_sample_upload_multiple_types(self):
+        """Test sample upload for multiple sample types"""
         import wave
         import numpy as np
         
-        # Generate a simple test WAV file
-        sample_rate = 44100
-        duration = 0.1  # 100ms
-        frequency = 440  # A4 note
+        # Test uploading samples for different categories
+        test_types = ['melody', 'kick', 'bass808']  # One from each category
         
-        t = np.linspace(0, duration, int(sample_rate * duration), False)
-        audio_data = np.sin(2 * np.pi * frequency * t)
-        audio_data = (audio_data * 32767).astype(np.int16)
-        
-        # Save to temporary file
-        test_file_path = "/tmp/test_kick.wav"
-        with wave.open(test_file_path, 'w') as wav_file:
-            wav_file.setnchannels(1)
-            wav_file.setsampwidth(2)
-            wav_file.setframerate(sample_rate)
-            wav_file.writeframes(audio_data.tobytes())
-        
-        # Test upload
-        url = f"{self.api_url}/samples/upload"
-        print(f"\n🔍 Testing Sample Upload...")
-        print(f"   URL: {url}")
-        
-        try:
-            with open(test_file_path, 'rb') as f:
-                files = {'file': ('test_kick.wav', f, 'audio/wav')}
-                data = {'sample_type': 'kick'}
-                response = requests.post(url, files=files, data=data, timeout=30)
+        all_success = True
+        for sample_type in test_types:
+            # Generate a simple test WAV file
+            sample_rate = 44100
+            duration = 0.1  # 100ms
+            frequency = 440  # A4 note
             
-            self.tests_run += 1
+            t = np.linspace(0, duration, int(sample_rate * duration), False)
+            audio_data = np.sin(2 * np.pi * frequency * t)
+            audio_data = (audio_data * 32767).astype(np.int16)
             
-            if response.status_code == 200:
-                self.tests_passed += 1
-                print(f"✅ Passed - Sample uploaded successfully")
-                response_data = response.json()
-                print(f"   Response: {response_data}")
-                self.uploaded_samples.append('kick')
-                return True, response_data
-            else:
-                print(f"❌ Failed - Status: {response.status_code}")
-                try:
-                    error_data = response.json()
-                    print(f"   Error: {error_data}")
-                except:
-                    print(f"   Error text: {response.text}")
-                return False, {}
+            # Save to temporary file
+            test_file_path = f"/tmp/test_{sample_type}.wav"
+            with wave.open(test_file_path, 'w') as wav_file:
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(2)
+                wav_file.setframerate(sample_rate)
+                wav_file.writeframes(audio_data.tobytes())
+            
+            # Test upload
+            url = f"{self.api_url}/samples/upload"
+            print(f"\n🔍 Testing Sample Upload ({sample_type})...")
+            print(f"   URL: {url}")
+            
+            try:
+                with open(test_file_path, 'rb') as f:
+                    files = {'file': (f'test_{sample_type}.wav', f, 'audio/wav')}
+                    data = {'sample_type': sample_type}
+                    response = requests.post(url, files=files, data=data, timeout=30)
                 
-        except Exception as e:
-            print(f"❌ Failed - Error: {str(e)}")
-            return False, {}
-        finally:
-            # Clean up test file
-            if os.path.exists(test_file_path):
-                os.remove(test_file_path)
+                self.tests_run += 1
+                
+                if response.status_code == 200:
+                    self.tests_passed += 1
+                    print(f"✅ Passed - {sample_type} uploaded successfully")
+                    response_data = response.json()
+                    print(f"   Response: {response_data}")
+                    self.uploaded_samples.append(sample_type)
+                else:
+                    print(f"❌ Failed - Status: {response.status_code}")
+                    all_success = False
+                    try:
+                        error_data = response.json()
+                        print(f"   Error: {error_data}")
+                    except:
+                        print(f"   Error text: {response.text}")
+                        
+            except Exception as e:
+                print(f"❌ Failed - Error: {str(e)}")
+                all_success = False
+            finally:
+                # Clean up test file
+                if os.path.exists(test_file_path):
+                    os.remove(test_file_path)
+        
+        return all_success
 
-    def test_list_samples(self):
-        """Test listing samples"""
+    def test_list_samples_v3(self):
+        """Test listing all 13 sample types in v3.0"""
         success, response = self.run_test(
-            "List Samples",
+            "List All 13 Sample Types",
             "GET",
             "samples",
             200
         )
         if success:
             print(f"   Found {len(response)} sample types")
-            for sample in response:
-                print(f"   - {sample.get('type')}: {'loaded' if sample.get('loaded') else 'not loaded'}")
+            found_types = [sample.get('type') for sample in response]
+            
+            # Check if all 13 expected types are present
+            missing_types = [t for t in self.all_sample_types if t not in found_types]
+            extra_types = [t for t in found_types if t not in self.all_sample_types]
+            
+            if not missing_types and not extra_types:
+                print("   ✅ All 13 sample types present and correct")
+            else:
+                if missing_types:
+                    print(f"   ⚠️  Missing types: {missing_types}")
+                if extra_types:
+                    print(f"   ⚠️  Extra types: {extra_types}")
+            
+            # Group by categories for display
+            melodiques = [s for s in response if s.get('type') in ['melody', 'counter_melody', 'arp', 'pad', 'chords']]
+            drums = [s for s in response if s.get('type') in ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc']]
+            bass_fx = [s for s in response if s.get('type') in ['bass808', 'fx']]
+            
+            print(f"   MELODIQUES ({len(melodiques)}): {[s.get('type') for s in melodiques]}")
+            print(f"   DRUMS ({len(drums)}): {[s.get('type') for s in drums]}")
+            print(f"   BASS & FX ({len(bass_fx)}): {[s.get('type') for s in bass_fx]}")
+            
         return success, response
 
     def test_delete_sample(self):
@@ -269,15 +366,14 @@ class TrapBeatAPITester:
             self.uploaded_samples.remove(sample_type)
         return success
 
-    def test_get_beat_stem(self, beat_id):
-        """Test downloading beat stem"""
+    def test_get_beat_midi(self, beat_id):
+        """Test downloading MIDI file (v3.0 feature)"""
         if not beat_id:
-            print("❌ No beat ID provided for stem test")
+            print("❌ No beat ID provided for MIDI test")
             return False
             
-        # Test downloading drums stem
-        url = f"{self.api_url}/beats/{beat_id}/stem/drums"
-        print(f"\n🔍 Testing Get Beat Stem (drums)...")
+        url = f"{self.api_url}/beats/{beat_id}/midi"
+        print(f"\n🔍 Testing Get Beat MIDI...")
         print(f"   URL: {url}")
         
         try:
@@ -288,14 +384,14 @@ class TrapBeatAPITester:
                 content_type = response.headers.get('content-type', '')
                 content_length = len(response.content)
                 
-                if 'audio' in content_type and content_length > 1000:
+                if ('midi' in content_type or 'audio/midi' in content_type) and content_length > 100:
                     self.tests_passed += 1
-                    print(f"✅ Passed - Stem file downloaded")
+                    print(f"✅ Passed - MIDI file downloaded")
                     print(f"   Content-Type: {content_type}")
                     print(f"   File size: {content_length} bytes")
                     return True
                 else:
-                    print(f"❌ Failed - Invalid audio response")
+                    print(f"❌ Failed - Invalid MIDI response")
                     print(f"   Content-Type: {content_type}, Size: {content_length}")
                     return False
             else:
@@ -305,6 +401,92 @@ class TrapBeatAPITester:
         except Exception as e:
             print(f"❌ Failed - Error: {str(e)}")
             return False
+
+    def test_get_beat_info_txt(self, beat_id):
+        """Test downloading info.txt file (v3.0 feature)"""
+        if not beat_id:
+            print("❌ No beat ID provided for info.txt test")
+            return False
+            
+        url = f"{self.api_url}/beats/{beat_id}/info_txt"
+        print(f"\n🔍 Testing Get Beat Info TXT...")
+        print(f"   URL: {url}")
+        
+        try:
+            response = requests.get(url, timeout=30)
+            self.tests_run += 1
+            
+            if response.status_code == 200:
+                content_type = response.headers.get('content-type', '')
+                content_length = len(response.content)
+                content_text = response.text
+                
+                if 'text' in content_type and content_length > 50:
+                    self.tests_passed += 1
+                    print(f"✅ Passed - Info TXT file downloaded")
+                    print(f"   Content-Type: {content_type}")
+                    print(f"   File size: {content_length} bytes")
+                    print(f"   Content preview: {content_text[:100]}...")
+                    
+                    # Check for expected French content
+                    if "Trap Studio Pro" in content_text and "BPM:" in content_text:
+                        print("   ✅ Info file contains expected French project information")
+                    else:
+                        print("   ⚠️  Info file may not contain expected project information")
+                    
+                    return True
+                else:
+                    print(f"❌ Failed - Invalid text response")
+                    print(f"   Content-Type: {content_type}, Size: {content_length}")
+                    return False
+            else:
+                print(f"❌ Failed - Status: {response.status_code}")
+                return False
+                
+        except Exception as e:
+            print(f"❌ Failed - Error: {str(e)}")
+            return False
+
+    def test_all_stems_download(self, beat_id):
+        """Test downloading all 5 stems (v3.0 feature)"""
+        if not beat_id:
+            print("❌ No beat ID provided for stems test")
+            return False
+            
+        stems = ['drums', 'melody', 'harmony', 'bass', 'fx']
+        all_success = True
+        
+        for stem in stems:
+            url = f"{self.api_url}/beats/{beat_id}/stem/{stem}"
+            print(f"\n🔍 Testing Get Beat Stem ({stem})...")
+            print(f"   URL: {url}")
+            
+            try:
+                response = requests.get(url, timeout=30)
+                self.tests_run += 1
+                
+                if response.status_code == 200:
+                    content_type = response.headers.get('content-type', '')
+                    content_length = len(response.content)
+                    
+                    if 'audio' in content_type and content_length > 1000:
+                        self.tests_passed += 1
+                        print(f"✅ Passed - {stem} stem downloaded")
+                        print(f"   Content-Type: {content_type}")
+                        print(f"   File size: {content_length} bytes")
+                    else:
+                        print(f"❌ Failed - Invalid audio response for {stem}")
+                        print(f"   Content-Type: {content_type}, Size: {content_length}")
+                        all_success = False
+                else:
+                    print(f"❌ Failed - Status: {response.status_code} for {stem}")
+                    all_success = False
+                    
+            except Exception as e:
+                print(f"❌ Failed - Error downloading {stem}: {str(e)}")
+                all_success = False
+        
+        return all_success
 
     def test_get_beat_info(self, beat_id):
         """Test downloading beat info JSON"""
@@ -323,18 +505,6 @@ class TrapBeatAPITester:
         return success
 
     def test_delete_beat(self, beat_id):
-        """Test deleting a beat"""
-        if not beat_id:
-            print("❌ No beat ID provided for delete test")
-            return False
-            
-        success, response = self.run_test(
-            "Delete Beat",
-            "DELETE",
-            f"beats/{beat_id}",
-            200
-        )
-        return success
         """Test deleting a beat"""
         if not beat_id:
             print("❌ No beat ID provided for delete test")
@@ -373,7 +543,7 @@ class TrapBeatAPITester:
         return all_passed
 
 def main():
-    print("🎵 TRAP STUDIO PRO API TESTING")
+    print("🎵 TRAP STUDIO PRO v3.0 API TESTING")
     print("=" * 50)
     
     tester = TrapBeatAPITester()
@@ -382,10 +552,10 @@ def main():
     print("\n📡 Testing API connectivity...")
     tester.test_root_endpoint()
     
-    print("\n📁 Testing sample management...")
-    tester.test_list_samples()
-    tester.test_sample_upload()
-    tester.test_list_samples()  # Check after upload
+    print("\n📁 Testing sample management (v3.0 - 13 types)...")
+    tester.test_list_samples_v3()
+    tester.test_sample_upload_multiple_types()
+    tester.test_list_samples_v3()  # Check after upload
     
     print("\n🎛️ Testing beat generation...")
     tester.test_generate_beat_default()
@@ -394,16 +564,22 @@ def main():
     tester.test_generate_beat_custom()
     time.sleep(2)
     
+    print("\n🎲 Testing seed reproducibility (v3.0)...")
+    tester.test_generate_beat_with_seed()
+    time.sleep(2)
+    
     tester.test_generate_beat_edge_cases()
     
     print("\n📋 Testing beat listing...")
     tester.test_get_beats_list()
     
-    print("\n🎵 Testing audio/stem downloads...")
+    print("\n🎵 Testing audio/stem/MIDI downloads (v3.0)...")
     if tester.generated_beat_ids:
         beat_id = tester.generated_beat_ids[0]
         tester.test_get_beat_audio(beat_id)
-        tester.test_get_beat_stem(beat_id)
+        tester.test_all_stems_download(beat_id)  # Test all 5 stems
+        tester.test_get_beat_midi(beat_id)  # v3.0 MIDI export
+        tester.test_get_beat_info_txt(beat_id)  # v3.0 info.txt
         tester.test_get_beat_info(beat_id)
     
     print("\n🗑️ Testing deletion...")

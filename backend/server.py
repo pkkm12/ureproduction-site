@@ -13,6 +13,7 @@ from typing import List, Optional
 import uuid
 from datetime import datetime, timezone
 from audio_engine import TrapBeatEngine
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -33,8 +34,42 @@ beat_engine = TrapBeatEngine()
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-VALID_SAMPLE_TYPES = ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc', 'bass808', 'fx']
+VALID_SAMPLE_TYPES = [
+    'kick', 'snare', 'clap', 'hihat', 'openhat', 'perc', 'bass808', 'fx',
+    'melody', 'counter_melody', 'arp', 'pad', 'chords',
+]
 VALID_STYLES = ['dark_trap', 'melodic_trap', 'aggressive_trap', 'sad_piano_trap', 'drill']
+
+
+async def ai_composition(bpm, style, key, scale):
+    api_key = os.environ.get('EMERGENT_LLM_KEY')
+    if not api_key:
+        return None
+    try:
+        chat = LlmChat(
+            api_key=api_key,
+            session_id=f"comp-{uuid.uuid4()}",
+            system_message="You are a trap music producer. Return ONLY valid JSON."
+        )
+        chat.with_model("openai", "gpt-4o-mini")
+        prompt = (
+            f"Create a {style.replace('_',' ')} trap composition in {key} {scale.replace('_',' ')}.\n"
+            f"BPM: {bpm}. Return ONLY JSON:\n"
+            f'{{"progression":[4 numbers 0-6],"verse_melody":[16 numbers -1 to 6],'
+            f'"chorus_melody":[16 numbers -1 to 6],"verse_bass":[16 numbers -1 to 3],'
+            f'"chorus_bass":[16 numbers -1 to 3]}}\n'
+            f"Numbers are scale degrees (-1=rest). Style: {style.replace('_',' ')}."
+        )
+        resp = await chat.send_message(UserMessage(text=prompt))
+        text = resp.strip()
+        if text.startswith("```"):
+            text = text.split("\n", 1)[1].rsplit("```", 1)[0]
+        if text.startswith("json"):
+            text = text[4:]
+        return json.loads(text.strip())
+    except Exception as e:
+        logger.warning(f"AI composition failed: {e}")
+        return None
 
 
 class BeatGenerateRequest(BaseModel):
@@ -43,6 +78,7 @@ class BeatGenerateRequest(BaseModel):
     style: str = Field(default="dark_trap")
     key: str = Field(default="C")
     scale: str = Field(default="minor")
+    seed: Optional[int] = None
 
 
 class BeatResponse(BaseModel):
@@ -111,12 +147,19 @@ async def generate_beat(request: BeatGenerateRequest):
         raise HTTPException(400, f"Invalid style. Use: {VALID_STYLES}")
 
     logger.info(f"Generating: bpm={request.bpm}, dur={request.duration}s, style={request.style}, "
-                f"key={request.key} {request.scale}")
+                f"key={request.key} {request.scale}, seed={request.seed}")
 
     beat_engine.load_user_samples(str(SAMPLES_DIR))
 
-    master, stems, structure, info = beat_engine.render_full_beat(
-        request.bpm, request.duration, request.style, request.key, request.scale
+    comp_data = await ai_composition(request.bpm, request.style, request.key, request.scale)
+    if comp_data:
+        logger.info("AI composition generated successfully")
+    else:
+        logger.info("Using algorithmic composition (AI unavailable)")
+
+    master, stems, structure, info, midi_data = beat_engine.render_full_beat(
+        request.bpm, request.duration, request.style, request.key, request.scale,
+        seed=request.seed, ai_comp=comp_data
     )
 
     beat_engine.save_wav(master, str(beat_dir / "master.wav"))
@@ -127,6 +170,27 @@ async def generate_beat(request: BeatGenerateRequest):
 
     with open(beat_dir / "info.json", "w") as f:
         json.dump(info, f, indent=2)
+
+    if midi_data:
+        try:
+            with open(str(beat_dir / "composition.mid"), 'wb') as f:
+                midi_data.writeFile(f)
+            logger.info("MIDI file generated")
+        except Exception as e:
+            logger.warning(f"MIDI export failed: {e}")
+
+    info_txt = (
+        f"Trap Studio Pro - Projet\n\n"
+        f"BPM: {request.bpm}\n"
+        f"Tonalite: {request.key} {request.scale}\n"
+        f"Style: {request.style}\n"
+        f"Duree: {info.get('duration_seconds', request.duration)}s\n"
+        f"Structure: {' - '.join(f'{s}({b})' for s, b in structure)}\n"
+        f"Bars: {info.get('total_bars', 0)}\n"
+        f"Seed: {request.seed or 'random'}\n"
+    )
+    with open(beat_dir / "info.txt", "w") as f:
+        f.write(info_txt)
 
     waveform = beat_engine.get_waveform(master, 200)
 
@@ -197,6 +261,28 @@ async def get_beat_info(beat_id: str):
     if os.path.exists(fp):
         return FileResponse(fp, media_type="application/json", filename=f"info_{beat_id[:8]}.json")
     return JSONResponse(beat.get("info", {}))
+
+
+@api_router.get("/beats/{beat_id}/midi")
+async def get_beat_midi(beat_id: str):
+    beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not beat:
+        raise HTTPException(404, "Beat not found")
+    fp = os.path.join(beat.get("beat_dir", str(BEATS_DIR / beat_id)), "composition.mid")
+    if not os.path.exists(fp):
+        raise HTTPException(404, "MIDI file not available")
+    return FileResponse(fp, media_type="audio/midi", filename=f"composition_{beat_id[:8]}.mid")
+
+
+@api_router.get("/beats/{beat_id}/info_txt")
+async def get_beat_info_txt(beat_id: str):
+    beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not beat:
+        raise HTTPException(404, "Beat not found")
+    fp = os.path.join(beat.get("beat_dir", str(BEATS_DIR / beat_id)), "info.txt")
+    if not os.path.exists(fp):
+        raise HTTPException(404, "Info file not available")
+    return FileResponse(fp, media_type="text/plain", filename=f"info_{beat_id[:8]}.txt")
 
 
 @api_router.delete("/beats/{beat_id}")
