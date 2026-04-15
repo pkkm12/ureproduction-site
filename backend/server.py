@@ -1,18 +1,18 @@
-from fastapi import FastAPI, APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Form
+from fastapi.responses import FileResponse, JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 import json
+import shutil
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List
+from typing import List, Optional
 import uuid
 from datetime import datetime, timezone
 from audio_engine import TrapBeatEngine
-from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -21,22 +21,27 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
+SAMPLES_DIR = Path("/tmp/samples")
+SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
 BEATS_DIR = Path("/tmp/beats")
 BEATS_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
-
 beat_engine = TrapBeatEngine()
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+VALID_SAMPLE_TYPES = ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc', 'bass808', 'fx']
+
 
 class BeatGenerateRequest(BaseModel):
     bpm: int = Field(default=140, ge=60, le=200)
-    duration: int = Field(default=8, ge=4, le=60)
-    mood: str = Field(default="dark")
+    duration: int = Field(default=180, ge=30, le=300)
+    style: str = Field(default="dark_trap")
+    key: str = Field(default="C")
+    scale: str = Field(default="minor")
 
 
 class BeatResponse(BaseModel):
@@ -44,116 +49,116 @@ class BeatResponse(BaseModel):
     id: str
     bpm: int
     duration: int
-    mood: str
+    style: str
     key: str
+    scale: str
     created_at: str
     waveform_data: List[float]
     filename: str
-
-
-async def generate_composition_with_ai(bpm, duration_seconds, mood):
-    api_key = os.environ.get('EMERGENT_LLM_KEY')
-    if not api_key:
-        raise ValueError("No API key available")
-
-    steps_per_beat = 4
-    beats_per_bar = 4
-    steps_per_bar = steps_per_beat * beats_per_bar
-    step_duration = 60.0 / bpm / steps_per_beat
-    total_steps = int(duration_seconds / step_duration)
-    total_steps = max((total_steps // steps_per_bar) * steps_per_bar, steps_per_bar)
-    num_bars = total_steps // steps_per_bar
-
-    chat = LlmChat(
-        api_key=api_key,
-        session_id=f"beat-{uuid.uuid4()}",
-        system_message="You are a professional trap music producer. Generate beat patterns as JSON. Return ONLY valid JSON, no markdown, no explanation."
-    )
-    chat.with_model("openai", "gpt-4o-mini")
-
-    prompt = f"""Generate a trap beat composition:
-- BPM: {bpm}, Mood: {mood}, Steps: {total_steps} ({num_bars} bars x {steps_per_bar} steps)
-
-Return JSON:
-{{"kick_pattern":[{total_steps} values 0/1],"snare_pattern":[{total_steps} values 0/1],"hihat_pattern":[{total_steps} values 0=off/1=closed/2=open/3=roll],"bass_notes":[{total_steps} MIDI 0/24-48],"melody_notes":[{total_steps} MIDI 0/48-84],"key":"X minor"}}
-
-Rules: kick on 1&3 with variations, snare on 2&4, fast hihats with rolls, deep 808 bass, catchy {mood} melody. ONLY JSON."""
-
-    user_msg = UserMessage(text=prompt)
-    response = await chat.send_message(user_msg)
-
-    text = response.strip()
-    if text.startswith("```"):
-        lines = text.split("\n")
-        text = "\n".join(lines[1:])
-        if "```" in text:
-            text = text[:text.rfind("```")]
-    if text.startswith("json"):
-        text = text[4:]
-
-    composition = json.loads(text.strip())
-    composition['total_steps'] = total_steps
-    composition['num_bars'] = num_bars
-    return composition
+    structure: list
+    stems: List[str]
+    info: dict
 
 
 @api_router.get("/")
 async def root():
-    return {"message": "Trap Beat Generator API"}
+    return {"message": "Trap Studio Pro API"}
+
+
+@api_router.post("/samples/upload")
+async def upload_sample(file: UploadFile = File(...), sample_type: str = Form(...)):
+    if sample_type not in VALID_SAMPLE_TYPES:
+        raise HTTPException(400, f"Invalid type. Use: {VALID_SAMPLE_TYPES}")
+    if not file.filename.lower().endswith('.wav'):
+        raise HTTPException(400, "Only WAV files accepted")
+
+    filepath = SAMPLES_DIR / f"{sample_type}.wav"
+    with open(filepath, "wb") as f:
+        content = await file.read()
+        f.write(content)
+
+    logger.info(f"Sample uploaded: {sample_type} -> {filepath}")
+    return {"type": sample_type, "filename": file.filename, "loaded": True}
+
+
+@api_router.get("/samples")
+async def list_samples():
+    samples = []
+    for st in VALID_SAMPLE_TYPES:
+        p = SAMPLES_DIR / f"{st}.wav"
+        samples.append({"type": st, "loaded": p.exists(), "filename": f"{st}.wav" if p.exists() else None})
+    return samples
+
+
+@api_router.delete("/samples/{sample_type}")
+async def delete_sample(sample_type: str):
+    if sample_type not in VALID_SAMPLE_TYPES:
+        raise HTTPException(400, "Invalid sample type")
+    p = SAMPLES_DIR / f"{sample_type}.wav"
+    if p.exists():
+        os.remove(p)
+    return {"message": f"{sample_type} deleted"}
 
 
 @api_router.post("/beats/generate", response_model=BeatResponse)
 async def generate_beat(request: BeatGenerateRequest):
     beat_id = str(uuid.uuid4())
-    logger.info(f"Generating beat: bpm={request.bpm}, duration={request.duration}s, mood={request.mood}")
+    beat_dir = BEATS_DIR / beat_id
+    beat_dir.mkdir(parents=True, exist_ok=True)
 
-    try:
-        composition = await generate_composition_with_ai(request.bpm, request.duration, request.mood)
-        logger.info("AI composition generated successfully")
-    except Exception as e:
-        logger.warning(f"AI composition failed: {e}, using algorithmic fallback")
-        composition = beat_engine.generate_fallback_composition(request.bpm, request.duration, request.mood)
+    logger.info(f"Generating: bpm={request.bpm}, dur={request.duration}s, style={request.style}, "
+                f"key={request.key} {request.scale}")
 
-    samples = beat_engine.synthesize_beat(composition, request.bpm)
+    beat_engine.load_user_samples(str(SAMPLES_DIR))
 
-    filepath = BEATS_DIR / f"{beat_id}.wav"
-    beat_engine.save_wav(samples, str(filepath))
-    logger.info(f"WAV saved: {filepath}")
+    master, stems, structure, info = beat_engine.render_full_beat(
+        request.bpm, request.duration, request.style, request.key, request.scale
+    )
 
-    waveform = beat_engine.get_waveform_data(samples, 200)
+    beat_engine.save_wav(master, str(beat_dir / "master.wav"))
+    stem_names = []
+    for stem_name, audio in stems.items():
+        beat_engine.save_wav(audio, str(beat_dir / f"{stem_name}.wav"))
+        stem_names.append(stem_name)
+
+    with open(beat_dir / "info.json", "w") as f:
+        json.dump(info, f, indent=2)
+
+    waveform = beat_engine.get_waveform(master, 200)
 
     now = datetime.now(timezone.utc).isoformat()
-    filename = f"trap_{request.mood}_{request.bpm}bpm_{beat_id[:8]}.wav"
+    filename = f"trap_{request.style}_{request.bpm}bpm_{request.key}_{beat_id[:8]}.wav"
 
     beat_doc = {
         "id": beat_id,
         "bpm": request.bpm,
         "duration": request.duration,
-        "mood": request.mood,
-        "key": composition.get("key", "C minor"),
+        "style": request.style,
+        "key": request.key,
+        "scale": request.scale,
         "created_at": now,
         "waveform_data": waveform,
         "filename": filename,
-        "filepath": str(filepath),
+        "structure": [(s, b) for s, b in structure],
+        "stems": stem_names,
+        "info": info,
+        "beat_dir": str(beat_dir),
     }
 
     await db.beats.insert_one(beat_doc)
 
     return BeatResponse(
-        id=beat_doc["id"],
-        bpm=beat_doc["bpm"],
-        duration=beat_doc["duration"],
-        mood=beat_doc["mood"],
-        key=beat_doc["key"],
-        created_at=beat_doc["created_at"],
-        waveform_data=beat_doc["waveform_data"],
-        filename=beat_doc["filename"],
+        id=beat_doc["id"], bpm=beat_doc["bpm"], duration=beat_doc["duration"],
+        style=beat_doc["style"], key=beat_doc["key"], scale=beat_doc["scale"],
+        created_at=beat_doc["created_at"], waveform_data=beat_doc["waveform_data"],
+        filename=beat_doc["filename"], structure=beat_doc["structure"],
+        stems=beat_doc["stems"], info=beat_doc["info"],
     )
 
 
 @api_router.get("/beats", response_model=List[BeatResponse])
 async def get_beats():
-    beats = await db.beats.find({}, {"_id": 0, "filepath": 0}).sort("created_at", -1).to_list(100)
+    beats = await db.beats.find({}, {"_id": 0, "beat_dir": 0}).sort("created_at", -1).to_list(50)
     return beats
 
 
@@ -161,35 +166,48 @@ async def get_beats():
 async def get_beat_audio(beat_id: str):
     beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
     if not beat:
-        raise HTTPException(status_code=404, detail="Beat not found")
+        raise HTTPException(404, "Beat not found")
+    fp = os.path.join(beat.get("beat_dir", str(BEATS_DIR / beat_id)), "master.wav")
+    if not os.path.exists(fp):
+        raise HTTPException(404, "Audio file not found")
+    return FileResponse(fp, media_type="audio/wav", filename=beat.get("filename", "master.wav"))
 
-    filepath = beat.get("filepath", str(BEATS_DIR / f"{beat_id}.wav"))
-    if not os.path.exists(filepath):
-        raise HTTPException(status_code=404, detail="Audio file not found")
 
-    return FileResponse(
-        filepath,
-        media_type="audio/wav",
-        filename=beat.get("filename", f"{beat_id}.wav"),
-    )
+@api_router.get("/beats/{beat_id}/stem/{stem_name}")
+async def get_beat_stem(beat_id: str, stem_name: str):
+    beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not beat:
+        raise HTTPException(404, "Beat not found")
+    fp = os.path.join(beat.get("beat_dir", str(BEATS_DIR / beat_id)), f"{stem_name}.wav")
+    if not os.path.exists(fp):
+        raise HTTPException(404, f"Stem '{stem_name}' not found")
+    return FileResponse(fp, media_type="audio/wav", filename=f"{stem_name}_{beat_id[:8]}.wav")
+
+
+@api_router.get("/beats/{beat_id}/info")
+async def get_beat_info(beat_id: str):
+    beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not beat:
+        raise HTTPException(404, "Beat not found")
+    fp = os.path.join(beat.get("beat_dir", str(BEATS_DIR / beat_id)), "info.json")
+    if os.path.exists(fp):
+        return FileResponse(fp, media_type="application/json", filename=f"info_{beat_id[:8]}.json")
+    return JSONResponse(beat.get("info", {}))
 
 
 @api_router.delete("/beats/{beat_id}")
 async def delete_beat(beat_id: str):
     beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
     if not beat:
-        raise HTTPException(status_code=404, detail="Beat not found")
-
-    filepath = beat.get("filepath", str(BEATS_DIR / f"{beat_id}.wav"))
-    if os.path.exists(filepath):
-        os.remove(filepath)
-
+        raise HTTPException(404, "Beat not found")
+    bd = beat.get("beat_dir", str(BEATS_DIR / beat_id))
+    if os.path.exists(bd):
+        shutil.rmtree(bd, ignore_errors=True)
     await db.beats.delete_one({"id": beat_id})
     return {"message": "Beat deleted"}
 
 
 app.include_router(api_router)
-
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
