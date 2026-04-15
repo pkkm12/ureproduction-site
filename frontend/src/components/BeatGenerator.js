@@ -5,7 +5,7 @@ import { Slider } from "@/components/ui/slider";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Play, Pause, Download, Trash2, Zap, Upload, Music, Loader2, RefreshCw, FileAudio, X, ChevronDown, FolderOpen, Hash, Volume2 } from "lucide-react";
+import { Play, Pause, Download, Trash2, Zap, Upload, Music, Loader2, RefreshCw, FileAudio, X, ChevronDown, FolderOpen, Hash, Volume2, Sparkles, Shuffle, Crown } from "lucide-react";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -31,11 +31,18 @@ const SAMPLE_CATS = [
   ]},
 ];
 
-const ALL_TYPES = SAMPLE_CATS.flatMap(c => c.items);
 const STYLES = [
   { id: "dark_trap", label: "DARK TRAP" }, { id: "melodic_trap", label: "MELODIC" },
   { id: "aggressive_trap", label: "AGGRESSIVE" }, { id: "sad_piano_trap", label: "SAD PIANO" },
-  { id: "drill", label: "DRILL" },
+  { id: "drill", label: "DRILL" }, { id: "trap_classic", label: "CLASSIC" },
+];
+const PRESETS = [
+  { id: "none", label: "AUCUN" },
+  { id: "metro_boomin", label: "METRO BOOMIN" },
+  { id: "travis_scott", label: "TRAVIS SCOTT" },
+  { id: "lil_baby", label: "LIL BABY" },
+  { id: "central_cee", label: "CENTRAL CEE" },
+  { id: "southside", label: "SOUTHSIDE" },
 ];
 const KEYS = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const SCALE_OPTS = [
@@ -47,27 +54,26 @@ const DURATIONS = [
   { value: 180, label: "3:00" }, { value: 210, label: "3:30" }, { value: 240, label: "4:00" },
 ];
 const SEC_COLORS = { intro: "bg-[#27272A]", verse: "bg-[#4361EE]/60", chorus: "bg-[#F94144]/70", outro: "bg-[#27272A]" };
-const STEM_COLORS = { drums: "#F94144", melody: "#4361EE", harmony: "#10B981", bass: "#F59E0B", fx: "#8B5CF6" };
 
-function SampleSlot({ type, label, required, isLoaded, filename, onUpload, onDelete }) {
+function SampleSlot({ type, label, required, isLoaded, count, onUpload, onDelete }) {
   const fileRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
   const handleDrop = (e) => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files[0]; if (f?.name.toLowerCase().endsWith(".wav")) onUpload(type, f); else toast.error("WAV uniquement"); };
   return (
     <div data-testid={`sample-slot-${type}`} onDragOver={e => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={handleDrop}
-      onClick={() => !isLoaded && fileRef.current?.click()}
+      onClick={() => fileRef.current?.click()}
       className={`relative rounded-sm border p-2 cursor-pointer transition-all duration-150 group ${isLoaded ? "border-[#10B981]/50 bg-[#10B981]/5" : dragOver ? "border-[#F94144] bg-[#F94144]/5" : "border-[#27272A] bg-[#121214] hover:border-[#3f3f46]"}`}>
       <input ref={fileRef} type="file" accept=".wav" className="hidden" onChange={e => { if (e.target.files[0]) onUpload(type, e.target.files[0]); }} />
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 min-w-0">
           <FileAudio className={`w-3 h-3 flex-shrink-0 ${isLoaded ? "text-[#10B981]" : "text-[#8A8A93]"}`} />
           <span className="font-mono text-[9px] tracking-wider uppercase text-white truncate">{label}</span>
-          {required && !isLoaded && <span className="text-[7px] text-[#F94144]">*</span>}
+          {count > 1 && <span className="font-mono text-[7px] bg-[#10B981]/20 text-[#10B981] px-1 rounded">{count}</span>}
         </div>
         {isLoaded ? <button data-testid={`del-sample-${type}`} onClick={e => { e.stopPropagation(); onDelete(type); }} className="opacity-0 group-hover:opacity-100"><X className="w-2.5 h-2.5 text-[#8A8A93] hover:text-[#F94144]" /></button>
           : <Upload className="w-2.5 h-2.5 text-[#8A8A93]" />}
       </div>
-      {isLoaded && <p className="font-mono text-[7px] text-[#10B981] mt-0.5 truncate">{filename}</p>}
+      {isLoaded && <p className="font-mono text-[7px] text-[#10B981] mt-0.5 truncate">{count > 1 ? `${count} samples` : "1 sample"}</p>}
       {!isLoaded && <p className="font-mono text-[6px] text-[#8A8A93]/40 mt-0.5">
         {["kick","snare","clap","hihat","openhat","perc","bass808","fx"].includes(type) ? "silence sans WAV" : "synth auto"}
       </p>}
@@ -105,19 +111,17 @@ function WaveformDisplay({ data, isPlaying, currentTime, duration }) {
 
 function StemMixer({ volumes, onChange }) {
   const STEMS = [
-    { id: "drums", label: "DRUMS" }, { id: "melody", label: "MELODY" },
-    { id: "harmony", label: "HARMONY" }, { id: "bass", label: "BASS" }, { id: "fx", label: "FX" },
+    { id: "drums", label: "DRUMS", c: "#F94144" }, { id: "melody", label: "MELODY", c: "#4361EE" },
+    { id: "harmony", label: "HARMONY", c: "#10B981" }, { id: "bass", label: "BASS", c: "#F59E0B" }, { id: "fx", label: "FX", c: "#8B5CF6" },
   ];
   return (
-    <div data-testid="stem-mixer" className="space-y-2">
+    <div data-testid="stem-mixer" className="space-y-1.5">
       {STEMS.map(s => (
         <div key={s.id} className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: STEM_COLORS[s.id] }} />
-          <span className="font-mono text-[9px] w-14 text-[#8A8A93] uppercase tracking-wider">{s.label}</span>
-          <div className="flex-1 slider-custom">
-            <Slider data-testid={`vol-${s.id}`} value={[Math.round(volumes[s.id] * 100)]} onValueChange={([v]) => onChange(s.id, v / 100)} max={100} step={1} />
-          </div>
-          <span className="font-mono text-[9px] w-7 text-right text-[#8A8A93]">{Math.round(volumes[s.id] * 100)}</span>
+          <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: s.c }} />
+          <span className="font-mono text-[8px] w-12 text-[#8A8A93] uppercase tracking-wider">{s.label}</span>
+          <div className="flex-1 slider-custom"><Slider data-testid={`vol-${s.id}`} value={[Math.round(volumes[s.id] * 100)]} onValueChange={([v]) => onChange(s.id, v / 100)} max={100} step={1} /></div>
+          <span className="font-mono text-[8px] w-6 text-right text-[#8A8A93]">{Math.round(volumes[s.id] * 100)}</span>
         </div>
       ))}
     </div>
@@ -126,13 +130,15 @@ function StemMixer({ volumes, onChange }) {
 
 export default function BeatGenerator() {
   const [samples, setSamples] = useState({});
-  const [sampleFiles, setSampleFiles] = useState({});
+  const [sampleCounts, setSampleCounts] = useState({});
   const [bpm, setBpm] = useState(140);
   const [duration, setDuration] = useState(180);
   const [style, setStyle] = useState("dark_trap");
   const [musKey, setMusKey] = useState("C");
   const [scale, setScale] = useState("minor");
   const [seed, setSeed] = useState("");
+  const [preset, setPreset] = useState("none");
+  const [proMode, setProMode] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(null);
   const [beats, setBeats] = useState([]);
@@ -147,7 +153,12 @@ export default function BeatGenerator() {
   const progressRef = useRef(null);
 
   const fetchSamples = useCallback(async () => {
-    try { const r = await axios.get(`${API}/samples`); const m = {}; const f = {}; r.data.forEach(s => { m[s.type] = s.loaded; if (s.loaded) f[s.type] = s.filename; }); setSamples(m); setSampleFiles(f); } catch (e) {}
+    try {
+      const r = await axios.get(`${API}/samples`);
+      const m = {}; const c = {};
+      r.data.forEach(s => { m[s.type] = s.loaded; c[s.type] = s.count || 0; });
+      setSamples(m); setSampleCounts(c);
+    } catch (e) {}
   }, []);
   const fetchBeats = useCallback(async () => { try { const r = await axios.get(`${API}/beats`); setBeats(r.data); } catch (e) {} }, []);
   useEffect(() => { fetchSamples(); fetchBeats(); }, [fetchSamples, fetchBeats]);
@@ -155,7 +166,11 @@ export default function BeatGenerator() {
 
   const handleSampleUpload = async (type, file) => {
     const fd = new FormData(); fd.append("file", file); fd.append("sample_type", type);
-    try { await axios.post(`${API}/samples/upload`, fd); toast.success(`${type.toUpperCase()} charge`); fetchSamples(); } catch (e) { toast.error("Erreur upload"); }
+    try {
+      const r = await axios.post(`${API}/samples/upload`, fd);
+      toast.success(`${type.toUpperCase()} charge (${r.data.count || 1} samples)`);
+      fetchSamples();
+    } catch (e) { toast.error("Erreur upload"); }
   };
   const handleSampleDelete = async (type) => { try { await axios.delete(`${API}/samples/${type}`); fetchSamples(); } catch (e) {} };
 
@@ -168,11 +183,24 @@ export default function BeatGenerator() {
     setIsGenerating(true); setProgress(0);
     if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
     try {
-      const body = { bpm, duration, style, key: musKey, scale };
+      const body = { bpm, duration, style, key: musKey, scale, mode: proMode ? "pro" : "standard" };
       if (seed) body.seed = parseInt(seed, 10) || undefined;
+      if (preset && preset !== "none") body.preset = preset;
       const r = await axios.post(`${API}/beats/generate`, body, { timeout: 120000 });
-      setCurrentBeat(r.data); toast.success("Beat genere avec IA !"); fetchBeats();
+      setCurrentBeat(r.data); toast.success(`Beat genere${proMode ? " (PRO)" : ""}${preset && preset !== "none" ? ` - ${preset.replace("_"," ")} type` : ""}`);
+      fetchBeats();
     } catch (e) { toast.error("Erreur generation"); }
+    finally { setIsGenerating(false); }
+  };
+
+  const handleVariation = async () => {
+    if (!currentBeat) return;
+    setIsGenerating(true);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const r = await axios.post(`${API}/beats/${currentBeat.id}/variation`, {}, { timeout: 120000 });
+      setCurrentBeat(r.data); toast.success("Variation generee !"); fetchBeats();
+    } catch (e) { toast.error("Erreur variation"); }
     finally { setIsGenerating(false); }
   };
 
@@ -195,45 +223,23 @@ export default function BeatGenerator() {
     else if (type === "info_txt") { a.href = `${API}/beats/${currentBeat.id}/info_txt`; a.download = `info_${currentBeat.id.slice(0, 8)}.txt`; }
     else { a.href = `${API}/beats/${currentBeat.id}/stem/${type}`; a.download = `${type}_${currentBeat.id.slice(0, 8)}.wav`; }
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    toast.success(`Telechargement: ${type.toUpperCase()}`);
   };
 
   const handleExportToFolder = async () => {
     if (!currentBeat) return;
-    if (!("showDirectoryPicker" in window)) {
-      toast.error("Votre navigateur ne supporte pas la selection de dossier. Utilisez Chrome/Edge.");
-      handleDownload("master");
-      return;
-    }
+    if (!("showDirectoryPicker" in window)) { toast.error("Utilisez Chrome/Edge pour l'export dossier"); handleDownload("master"); return; }
     setExportingFolder(true);
     try {
       const dirHandle = await window.showDirectoryPicker({ startIn: "desktop", mode: "readwrite" });
       const projName = `TrapStudioPro_${currentBeat.style}_${currentBeat.bpm}bpm_${currentBeat.id.slice(0, 8)}`;
       const projDir = await dirHandle.getDirectoryHandle(projName, { create: true });
-
-      const writeFile = async (url, name) => {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) return;
-          const blob = await res.blob();
-          const fh = await projDir.getFileHandle(name, { create: true });
-          const w = await fh.createWritable();
-          await w.write(blob); await w.close();
-        } catch (e) { console.warn(`Skip ${name}:`, e); }
-      };
-
+      const writeFile = async (url, name) => { try { const res = await fetch(url); if (!res.ok) return; const blob = await res.blob(); const fh = await projDir.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(blob); await w.close(); } catch (e) {} };
       await writeFile(`${API}/beats/${currentBeat.id}/audio`, currentBeat.filename);
-      for (const stem of (currentBeat.stems || ["drums", "melody", "harmony", "bass", "fx"])) {
-        await writeFile(`${API}/beats/${currentBeat.id}/stem/${stem}`, `${stem}.wav`);
-      }
+      for (const stem of (currentBeat.stems || ["drums","melody","harmony","bass","fx"])) await writeFile(`${API}/beats/${currentBeat.id}/stem/${stem}`, `${stem}.wav`);
       await writeFile(`${API}/beats/${currentBeat.id}/midi`, "composition.mid");
       await writeFile(`${API}/beats/${currentBeat.id}/info_txt`, "info.txt");
-      await writeFile(`${API}/beats/${currentBeat.id}/info`, "info.json");
-
-      toast.success(`Projet exporte dans le dossier "${projName}" !`);
-    } catch (e) {
-      if (e.name !== "AbortError") toast.error("Erreur export");
-    }
+      toast.success(`Exporte dans "${projName}" !`);
+    } catch (e) { if (e.name !== "AbortError") toast.error("Erreur export"); }
     setExportingFolder(false);
   };
 
@@ -251,84 +257,109 @@ export default function BeatGenerator() {
             <div className="w-9 h-9 bg-[#F94144] rounded-sm flex items-center justify-center"><Zap className="w-5 h-5 text-white" strokeWidth={2.5} /></div>
             <div><h1 className="font-heading text-xl font-black tracking-tighter uppercase text-white">TRAP STUDIO PRO</h1><p className="font-mono text-[9px] tracking-[0.2em] uppercase text-[#8A8A93]">AI BEATMAKER ENGINE</p></div>
           </div>
-          <span className="font-mono text-xs text-[#8A8A93]">v3.0</span>
+          <div className="flex items-center gap-3">
+            <button data-testid="pro-mode-toggle" onClick={() => setProMode(!proMode)}
+              className={`h-7 px-3 rounded-sm font-mono text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all border ${proMode ? "bg-[#F59E0B]/15 border-[#F59E0B]/50 text-[#F59E0B]" : "bg-transparent border-[#27272A] text-[#8A8A93] hover:border-[#3f3f46]"}`}>
+              <Crown className="w-3 h-3" /> {proMode ? "PRO ON" : "PRO"}
+            </button>
+            <span className="font-mono text-xs text-[#8A8A93]">v4.0</span>
+          </div>
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
           {/* LEFT: Samples */}
           <div className="lg:col-span-3 space-y-3">
             <div className="control-panel rounded-sm p-3">
-              <div className="flex items-center gap-2 mb-2"><Music className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#8A8A93]">PISTES / IMPORT</span></div>
+              <div className="flex items-center gap-2 mb-2"><Music className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#8A8A93]">MES SONS</span></div>
               {SAMPLE_CATS.map(cat => (
                 <div key={cat.cat} className="mb-2">
                   <p className="font-mono text-[8px] text-[#F94144] tracking-wider uppercase mb-1">{cat.cat}</p>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {cat.items.map(st => <SampleSlot key={st.id} type={st.id} label={st.label} required={st.req} isLoaded={!!samples[st.id]} filename={sampleFiles[st.id]} onUpload={handleSampleUpload} onDelete={handleSampleDelete} />)}
+                    {cat.items.map(st => <SampleSlot key={st.id} type={st.id} label={st.label} required={st.req} isLoaded={!!samples[st.id]} count={sampleCounts[st.id] || 0} onUpload={handleSampleUpload} onDelete={handleSampleDelete} />)}
                   </div>
                 </div>
               ))}
-              <p className="font-mono text-[7px] text-[#8A8A93] mt-2">Importe tes WAV pour le rendu audio. Sans sample = silence (patterns MIDI toujours generes).</p>
-              <p className="font-mono text-[7px] text-[#4361EE] mt-1">Workflow pro : Genere → Exporte MIDI → Finalise dans FL Studio</p>
+              <p className="font-mono text-[7px] text-[#8A8A93] mt-2">Importe tes WAV (multi-samples supportes). Sans sample = silence.</p>
+              <p className="font-mono text-[7px] text-[#4361EE] mt-0.5">Genere → Exporte MIDI → Finalise dans FL Studio</p>
             </div>
           </div>
 
           {/* MIDDLE: Controls */}
           <div className="lg:col-span-4 space-y-3">
-            <div data-testid="bpm-control" className="control-panel rounded-sm p-4">
-              <div className="flex items-center justify-between mb-3">
+            {/* TYPE BEAT PRESET */}
+            <div data-testid="preset-control" className="control-panel rounded-sm p-3 border-[#F59E0B]/20">
+              <div className="flex items-center gap-2 mb-1.5"><Sparkles className="w-3 h-3 text-[#F59E0B]" /><span className="font-mono text-[9px] tracking-wider uppercase text-[#F59E0B]">TYPE BEAT</span></div>
+              <Select value={preset} onValueChange={setPreset}>
+                <SelectTrigger data-testid="preset-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-8"><SelectValue placeholder="Choisir un artiste..." /></SelectTrigger>
+                <SelectContent className="bg-[#121214] border-[#27272A]">
+                  {PRESETS.map(p => <SelectItem key={p.id} value={p.id} className="font-mono text-xs">{p.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div data-testid="bpm-control" className="control-panel rounded-sm p-3">
+              <div className="flex items-center justify-between mb-2">
                 <span className="font-mono text-xs tracking-[0.2em] uppercase text-[#8A8A93]">BPM</span>
                 <span data-testid="bpm-value" className="font-mono text-2xl font-medium text-white">{bpm}</span>
               </div>
               <div className="slider-custom"><Slider data-testid="bpm-slider" value={[bpm]} onValueChange={v => setBpm(v[0])} min={60} max={200} step={1} /></div>
               <div className="flex justify-between mt-1"><span className="font-mono text-[9px] text-[#8A8A93]">60</span><span className="font-mono text-[9px] text-[#8A8A93]">200</span></div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="control-panel rounded-sm p-3">
-                <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93] block mb-1.5">DUREE</span>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="control-panel rounded-sm p-2.5">
+                <span className="font-mono text-[8px] tracking-wider uppercase text-[#8A8A93] block mb-1">DUREE</span>
                 <Select value={String(duration)} onValueChange={v => setDuration(Number(v))}>
-                  <SelectTrigger data-testid="duration-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-8"><SelectValue /></SelectTrigger>
+                  <SelectTrigger data-testid="duration-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-7"><SelectValue /></SelectTrigger>
                   <SelectContent className="bg-[#121214] border-[#27272A]">{DURATIONS.map(d => <SelectItem key={d.value} value={String(d.value)} className="font-mono text-xs">{d.label}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
-              <div className="control-panel rounded-sm p-3">
-                <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93] block mb-1.5">STYLE</span>
+              <div className="control-panel rounded-sm p-2.5">
+                <span className="font-mono text-[8px] tracking-wider uppercase text-[#8A8A93] block mb-1">STYLE</span>
                 <Select value={style} onValueChange={setStyle}>
-                  <SelectTrigger data-testid="style-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-8"><SelectValue /></SelectTrigger>
+                  <SelectTrigger data-testid="style-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-7"><SelectValue /></SelectTrigger>
                   <SelectContent className="bg-[#121214] border-[#27272A]">{STYLES.map(s => <SelectItem key={s.id} value={s.id} className="font-mono text-xs">{s.label}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="control-panel rounded-sm p-3">
-                <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93] block mb-1.5">TONALITE</span>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="control-panel rounded-sm p-2.5">
+                <span className="font-mono text-[8px] tracking-wider uppercase text-[#8A8A93] block mb-1">TONALITE</span>
                 <Select value={musKey} onValueChange={setMusKey}>
-                  <SelectTrigger data-testid="key-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-8"><SelectValue /></SelectTrigger>
+                  <SelectTrigger data-testid="key-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-7"><SelectValue /></SelectTrigger>
                   <SelectContent className="bg-[#121214] border-[#27272A]">{KEYS.map(k => <SelectItem key={k} value={k} className="font-mono text-xs">{k}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
-              <div className="control-panel rounded-sm p-3">
-                <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93] block mb-1.5">GAMME</span>
+              <div className="control-panel rounded-sm p-2.5">
+                <span className="font-mono text-[8px] tracking-wider uppercase text-[#8A8A93] block mb-1">GAMME</span>
                 <Select value={scale} onValueChange={setScale}>
-                  <SelectTrigger data-testid="scale-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-8"><SelectValue /></SelectTrigger>
+                  <SelectTrigger data-testid="scale-select" className="bg-[#09090B] border-[#27272A] text-white font-mono text-xs h-7"><SelectValue /></SelectTrigger>
                   <SelectContent className="bg-[#121214] border-[#27272A]">{SCALE_OPTS.map(s => <SelectItem key={s.id} value={s.id} className="font-mono text-xs">{s.label}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
-            {/* Seed */}
-            <div className="control-panel rounded-sm p-3">
-              <div className="flex items-center gap-2 mb-1.5"><Hash className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">SEED (optionnel)</span></div>
-              <input data-testid="seed-input" type="number" value={seed} onChange={e => setSeed(e.target.value)} placeholder="Laisser vide = aleatoire"
-                className="w-full bg-[#09090B] border border-[#27272A] rounded-sm px-3 py-1.5 font-mono text-xs text-white placeholder:text-[#8A8A93]/50 focus:border-[#F94144] outline-none" />
+            <div className="control-panel rounded-sm p-2.5">
+              <div className="flex items-center gap-2 mb-1"><Hash className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[8px] tracking-wider uppercase text-[#8A8A93]">SEED</span></div>
+              <input data-testid="seed-input" type="number" value={seed} onChange={e => setSeed(e.target.value)} placeholder="Aleatoire"
+                className="w-full bg-[#09090B] border border-[#27272A] rounded-sm px-2 py-1 font-mono text-xs text-white placeholder:text-[#8A8A93]/50 focus:border-[#F94144] outline-none" />
             </div>
+            {/* ACTION BUTTONS */}
             <div className="flex gap-2">
               <button data-testid="generate-button" onClick={handleGenerate} disabled={isGenerating}
                 className={`generate-btn flex-1 rounded-sm py-3 font-mono text-xs font-bold tracking-[0.15em] uppercase text-white flex items-center justify-center gap-2 ${isGenerating ? "animate-pulse-glow" : ""}`}>
-                {isGenerating ? <><Loader2 className="w-4 h-4 animate-spin" /><span className="generating-indicator">GENERATION IA...</span></> : <><Zap className="w-4 h-4" strokeWidth={2.5} />GENERER</>}
+                {isGenerating ? <><Loader2 className="w-4 h-4 animate-spin" /><span className="generating-indicator">GENERATION...</span></> : <><Zap className="w-4 h-4" strokeWidth={2.5} />GENERER</>}
               </button>
-              <button data-testid="regenerate-button" onClick={handleGenerate} disabled={isGenerating || !currentBeat}
-                className="w-10 bg-[#121214] border border-[#27272A] rounded-sm flex items-center justify-center hover:bg-[#1D1D21] disabled:opacity-40 transition-colors active:scale-[0.98]">
-                <RefreshCw className="w-4 h-4 text-white" />
-              </button>
+              <Tooltip><TooltipTrigger asChild>
+                <button data-testid="variation-button" onClick={handleVariation} disabled={isGenerating || !currentBeat}
+                  className="w-10 bg-[#121214] border border-[#27272A] rounded-sm flex items-center justify-center hover:bg-[#1D1D21] disabled:opacity-40 transition-colors active:scale-[0.98]">
+                  <Shuffle className="w-4 h-4 text-white" />
+                </button>
+              </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Generer variation</TooltipContent></Tooltip>
+              <Tooltip><TooltipTrigger asChild>
+                <button data-testid="regenerate-button" onClick={handleGenerate} disabled={isGenerating || !currentBeat}
+                  className="w-10 bg-[#121214] border border-[#27272A] rounded-sm flex items-center justify-center hover:bg-[#1D1D21] disabled:opacity-40 transition-colors active:scale-[0.98]">
+                  <RefreshCw className="w-4 h-4 text-white" />
+                </button>
+              </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Regenerer</TooltipContent></Tooltip>
             </div>
           </div>
 
@@ -340,87 +371,85 @@ export default function BeatGenerator() {
                 <div className="h-7 bg-[#09090B] border border-[#27272A] rounded-sm flex items-center justify-center"><span className="font-mono text-[8px] text-[#8A8A93]">GENERER UN BEAT</span></div>}
             </div>
 
-            <div data-testid="player-panel" className="player-panel rounded-sm p-4">
+            <div data-testid="player-panel" className="player-panel rounded-sm p-3">
               <div className="flex items-center justify-between mb-2">
                 {currentBeat ? (
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono text-[9px] tracking-wider uppercase text-[#F94144]">{currentBeat.style?.replace("_", " ")}</span>
-                    <span className="font-mono text-[9px] text-[#8A8A93]">{currentBeat.bpm} BPM</span>
+                    <span className="font-mono text-[9px] text-[#8A8A93]">{currentBeat.bpm}bpm</span>
                     <span className="font-mono text-[9px] text-[#8A8A93]">{currentBeat.key} {currentBeat.scale}</span>
-                    {currentBeat.info?.ai_enhanced && <span className="font-mono text-[8px] text-[#4361EE] bg-[#4361EE]/10 px-1.5 py-0.5 rounded-sm">AI</span>}
+                    {currentBeat.info?.ai_enhanced && <span className="font-mono text-[7px] text-[#4361EE] bg-[#4361EE]/10 px-1 py-0.5 rounded-sm">AI</span>}
+                    {currentBeat.info?.mode === "pro" && <span className="font-mono text-[7px] text-[#F59E0B] bg-[#F59E0B]/10 px-1 py-0.5 rounded-sm">PRO</span>}
+                    {currentBeat.info?.preset && <span className="font-mono text-[7px] text-[#10B981] bg-[#10B981]/10 px-1 py-0.5 rounded-sm">{currentBeat.info.preset.replace("_"," ").toUpperCase()}</span>}
                   </div>
                 ) : <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">PRET</span>}
-                <span className="font-mono text-[9px] text-[#8A8A93]">{currentBeat ? `${fmt(currentTime)} / ${fmt(audioDuration || currentBeat.duration)}` : "--:-- / --:--"}</span>
+                <span className="font-mono text-[9px] text-[#8A8A93]">{currentBeat ? `${fmt(currentTime)} / ${fmt(audioDuration || currentBeat.duration)}` : "--:--"}</span>
               </div>
               <div className="h-20 mb-2 bg-[#09090B] border border-[#27272A] rounded-sm overflow-hidden p-1.5">
                 {isGenerating ? <div className="flex items-end justify-center gap-1 h-full">{Array.from({ length: 12 }).map((_, i) => <div key={i} className="loading-bar w-1.5 bg-[#F94144] rounded-sm origin-bottom" style={{ height: "60%", animationDelay: `${i * .08}s` }} />)}</div>
                   : <WaveformDisplay data={currentBeat?.waveform_data} isPlaying={isPlaying} currentTime={currentTime} duration={audioDuration || currentBeat?.duration || 0} />}
               </div>
-              <div className="h-1 bg-[#27272A] rounded-full mb-3 overflow-hidden"><div data-testid="progress-bar" className="h-full bg-[#F94144] transition-all duration-100" style={{ width: `${progress}%` }} /></div>
+              <div className="h-1 bg-[#27272A] rounded-full mb-2 overflow-hidden"><div data-testid="progress-bar" className="h-full bg-[#F94144] transition-all duration-100" style={{ width: `${progress}%` }} /></div>
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button data-testid="play-button" onClick={handlePlay} disabled={!currentBeat} className="w-8 h-8 bg-[#F94144] hover:bg-[#FF5A5D] disabled:opacity-40 rounded-sm flex items-center justify-center transition-colors active:scale-[0.98]">
                     {isPlaying ? <Pause className="w-3.5 h-3.5 text-white" /> : <Play className="w-3.5 h-3.5 text-white ml-0.5" />}
                   </button>
-                  <Tooltip><TooltipTrigger asChild>
-                    <button data-testid="export-master-button" onClick={() => handleDownload("master")} disabled={!currentBeat} className="w-8 h-8 bg-[#121214] border border-[#27272A] hover:bg-[#1D1D21] disabled:opacity-40 rounded-sm flex items-center justify-center transition-colors active:scale-[0.98]"><Download className="w-3.5 h-3.5 text-white" /></button>
-                  </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Master WAV</TooltipContent></Tooltip>
-                  <Tooltip><TooltipTrigger asChild>
-                    <button data-testid="export-folder-button" onClick={handleExportToFolder} disabled={!currentBeat || exportingFolder} className="h-8 px-2.5 bg-[#121214] border border-[#27272A] hover:bg-[#1D1D21] disabled:opacity-40 rounded-sm flex items-center gap-1.5 transition-colors font-mono text-[9px] uppercase tracking-wider text-white active:scale-[0.98]">
-                      {exportingFolder ? <Loader2 className="w-3 h-3 animate-spin" /> : <FolderOpen className="w-3.5 h-3.5" />}DOSSIER
-                    </button>
-                  </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Exporter tout dans un dossier (Bureau)</TooltipContent></Tooltip>
+                  <button data-testid="export-master-button" onClick={() => handleDownload("master")} disabled={!currentBeat} className="w-8 h-8 bg-[#121214] border border-[#27272A] hover:bg-[#1D1D21] disabled:opacity-40 rounded-sm flex items-center justify-center transition-colors"><Download className="w-3.5 h-3.5 text-white" /></button>
+                  <button data-testid="export-folder-button" onClick={handleExportToFolder} disabled={!currentBeat || exportingFolder} className="h-8 px-2 bg-[#121214] border border-[#27272A] hover:bg-[#1D1D21] disabled:opacity-40 rounded-sm flex items-center gap-1 transition-colors font-mono text-[8px] uppercase tracking-wider text-white">
+                    {exportingFolder ? <Loader2 className="w-3 h-3 animate-spin" /> : <FolderOpen className="w-3 h-3" />}DOSSIER
+                  </button>
                   <div className="relative">
-                    <button data-testid="stems-dropdown" onClick={() => setStemOpen(!stemOpen)} disabled={!currentBeat} className="h-8 px-2 bg-[#121214] border border-[#27272A] hover:bg-[#1D1D21] disabled:opacity-40 rounded-sm flex items-center gap-1 transition-colors text-white font-mono text-[9px] uppercase tracking-wider">
+                    <button data-testid="stems-dropdown" onClick={() => setStemOpen(!stemOpen)} disabled={!currentBeat} className="h-8 px-2 bg-[#121214] border border-[#27272A] hover:bg-[#1D1D21] disabled:opacity-40 rounded-sm flex items-center gap-1 transition-colors text-white font-mono text-[8px] uppercase tracking-wider">
                       STEMS <ChevronDown className="w-3 h-3" />
                     </button>
                     {stemOpen && currentBeat && (
-                      <div className="absolute top-full left-0 mt-1 z-50 bg-[#121214] border border-[#27272A] rounded-sm py-1 min-w-[130px]">
+                      <div className="absolute top-full left-0 mt-1 z-50 bg-[#121214] border border-[#27272A] rounded-sm py-1 min-w-[120px]">
                         {(currentBeat.stems || ["drums","melody","harmony","bass","fx"]).map(s => (
-                          <button key={s} data-testid={`stem-${s}`} onClick={() => { handleDownload(s); setStemOpen(false); }} className="w-full text-left px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-white hover:bg-[#1D1D21] transition-colors">{s}</button>
+                          <button key={s} data-testid={`stem-${s}`} onClick={() => { handleDownload(s); setStemOpen(false); }} className="w-full text-left px-3 py-1 font-mono text-[9px] uppercase tracking-wider text-white hover:bg-[#1D1D21]">{s}</button>
                         ))}
                         <hr className="border-[#27272A] my-1" />
-                        <button onClick={() => { handleDownload("midi"); setStemOpen(false); }} className="w-full text-left px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-[#4361EE] hover:bg-[#1D1D21] transition-colors">MIDI</button>
-                        <button onClick={() => { handleDownload("info_txt"); setStemOpen(false); }} className="w-full text-left px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-[#8A8A93] hover:bg-[#1D1D21] transition-colors">INFO TXT</button>
+                        <button onClick={() => { handleDownload("midi"); setStemOpen(false); }} className="w-full text-left px-3 py-1 font-mono text-[9px] uppercase tracking-wider text-[#4361EE] hover:bg-[#1D1D21]">MIDI 10-TRACK</button>
+                        <button onClick={() => { handleDownload("info_txt"); setStemOpen(false); }} className="w-full text-left px-3 py-1 font-mono text-[9px] uppercase tracking-wider text-[#8A8A93] hover:bg-[#1D1D21]">INFO TXT</button>
                       </div>
                     )}
                   </div>
                 </div>
-                {currentBeat && <span className="font-mono text-[8px] text-[#8A8A93] truncate max-w-[140px]">{currentBeat.filename}</span>}
+                {currentBeat && <span className="font-mono text-[7px] text-[#8A8A93] truncate max-w-[120px]">{currentBeat.filename}</span>}
               </div>
             </div>
 
-            {/* Stem Mixer */}
             <div data-testid="mixer-panel" className="control-panel rounded-sm p-3">
-              <div className="flex items-center gap-2 mb-2"><Volume2 className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">MIXER</span></div>
+              <div className="flex items-center gap-2 mb-1.5"><Volume2 className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">MIXER</span></div>
               <StemMixer volumes={stemVolumes} onChange={(stem, val) => setStemVolumes(prev => ({ ...prev, [stem]: val }))} />
             </div>
 
             <div data-testid="history-panel" className="control-panel rounded-sm">
-              <div className="flex items-center justify-between p-3 border-b border-[#27272A]">
+              <div className="flex items-center justify-between p-2.5 border-b border-[#27272A]">
                 <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">HISTORIQUE</span>
-                <span className="font-mono text-[8px] text-[#8A8A93]">{beats.length} beats</span>
+                <span className="font-mono text-[8px] text-[#8A8A93]">{beats.length}</span>
               </div>
-              <ScrollArea className="h-36">
-                {beats.length === 0 ? <div className="flex items-center justify-center h-20"><p className="font-mono text-xs text-[#8A8A93]">Aucun beat</p></div>
+              <ScrollArea className="h-32">
+                {beats.length === 0 ? <div className="flex items-center justify-center h-16"><p className="font-mono text-xs text-[#8A8A93]">Aucun beat</p></div>
                 : <div className="divide-y divide-[#27272A]">
                     {beats.map(b => (
                       <div key={b.id} data-testid={`beat-row-${b.id}`} onClick={() => loadBeat(b)}
-                        className={`history-row flex items-center justify-between px-3 py-2 cursor-pointer ${currentBeat?.id === b.id ? "bg-[#1D1D21]" : ""}`}>
+                        className={`history-row flex items-center justify-between px-2.5 py-1.5 cursor-pointer ${currentBeat?.id === b.id ? "bg-[#1D1D21]" : ""}`}>
                         <div className="flex items-center gap-2 min-w-0">
                           <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${currentBeat?.id === b.id ? "bg-[#F94144]" : "bg-[#27272A]"}`} />
                           <div className="min-w-0">
                             <p className="font-mono text-[9px] text-white truncate">{b.filename}</p>
-                            <div className="flex items-center gap-2 mt-0.5">
+                            <div className="flex items-center gap-1.5 mt-0.5">
                               <span className="font-mono text-[7px] text-[#F94144] uppercase">{b.style?.replace("_"," ")}</span>
                               <span className="font-mono text-[7px] text-[#8A8A93]">{b.bpm}bpm</span>
-                              <span className="font-mono text-[7px] text-[#8A8A93]">{b.key}</span>
-                              {b.info?.ai_enhanced && <span className="font-mono text-[7px] text-[#4361EE]">AI</span>}
+                              {b.info?.ai_enhanced && <span className="font-mono text-[6px] text-[#4361EE]">AI</span>}
+                              {b.info?.mode === "pro" && <span className="font-mono text-[6px] text-[#F59E0B]">PRO</span>}
+                              {b.info?.preset && <span className="font-mono text-[6px] text-[#10B981]">{b.info.preset.replace("_"," ")}</span>}
                             </div>
                           </div>
                         </div>
-                        <button data-testid={`delete-${b.id}`} onClick={e => { e.stopPropagation(); handleDelete(b.id); }} className="w-6 h-6 hover:bg-[#27272A] rounded-sm flex items-center justify-center flex-shrink-0">
-                          <Trash2 className="w-3 h-3 text-[#8A8A93] hover:text-[#F94144]" />
+                        <button data-testid={`delete-${b.id}`} onClick={e => { e.stopPropagation(); handleDelete(b.id); }} className="w-5 h-5 hover:bg-[#27272A] rounded-sm flex items-center justify-center flex-shrink-0">
+                          <Trash2 className="w-2.5 h-2.5 text-[#8A8A93] hover:text-[#F94144]" />
                         </button>
                       </div>
                     ))}
@@ -429,7 +458,7 @@ export default function BeatGenerator() {
             </div>
           </div>
         </div>
-        <footer className="mt-5 text-center"><p className="font-mono text-[8px] text-[#8A8A93] tracking-[0.2em] uppercase">TRAP STUDIO PRO / AI BEATMAKER ENGINE</p></footer>
+        <footer className="mt-4 text-center"><p className="font-mono text-[8px] text-[#8A8A93] tracking-[0.2em] uppercase">TRAP STUDIO PRO / AI BEATMAKER ENGINE</p></footer>
       </div>
     </TooltipProvider>
   );

@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from audio_engine import TrapBeatEngine
 from emergentintegrations.llm.chat import LlmChat, UserMessage
+import numpy as np
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -38,7 +39,17 @@ VALID_SAMPLE_TYPES = [
     'kick', 'snare', 'clap', 'hihat', 'openhat', 'perc', 'bass808', 'fx',
     'melody', 'counter_melody', 'arp', 'pad', 'chords',
 ]
-VALID_STYLES = ['dark_trap', 'melodic_trap', 'aggressive_trap', 'sad_piano_trap', 'drill']
+VALID_STYLES = ['dark_trap', 'melodic_trap', 'aggressive_trap', 'sad_piano_trap', 'drill',
+                'trap_classic']
+
+# Artist presets → style + default BPM + key
+ARTIST_PRESETS = {
+    'metro_boomin': {'style': 'dark_trap', 'bpm': 140, 'key': 'C', 'scale': 'minor', 'desc': 'Dark, heavy 808, iconic rolls'},
+    'travis_scott': {'style': 'melodic_trap', 'bpm': 145, 'key': 'A', 'scale': 'minor_pentatonic', 'desc': 'Spacey, atmospheric, reverb'},
+    'lil_baby': {'style': 'aggressive_trap', 'bpm': 150, 'key': 'D', 'scale': 'minor', 'desc': 'Bouncy, energetic, fast hats'},
+    'central_cee': {'style': 'drill', 'bpm': 140, 'key': 'E', 'scale': 'phrygian', 'desc': 'UK drill, sliding 808, dark'},
+    'southside': {'style': 'aggressive_trap', 'bpm': 148, 'key': 'F', 'scale': 'minor', 'desc': 'Hard hitting, 808 mafia'},
+}
 
 
 async def ai_composition(bpm, style, key, scale):
@@ -79,6 +90,8 @@ class BeatGenerateRequest(BaseModel):
     key: str = Field(default="C")
     scale: str = Field(default="minor")
     seed: Optional[int] = None
+    mode: str = Field(default="standard")  # standard or pro
+    preset: Optional[str] = None  # artist preset name
 
 
 class BeatResponse(BaseModel):
@@ -109,21 +122,35 @@ async def upload_sample(file: UploadFile = File(...), sample_type: str = Form(..
     if not file.filename.lower().endswith('.wav'):
         raise HTTPException(400, "Only WAV files accepted")
 
-    filepath = SAMPLES_DIR / f"{sample_type}.wav"
-    with open(filepath, "wb") as f:
-        content = await file.read()
-        f.write(content)
+    # Multi-sample: find next available slot
+    existing = sorted(SAMPLES_DIR.glob(f"{sample_type}_*.wav"))
+    idx = len(existing) + 1
+    filepath = SAMPLES_DIR / f"{sample_type}_{idx}.wav"
+    # Also keep a "primary" copy for backward compat
+    primary = SAMPLES_DIR / f"{sample_type}.wav"
 
-    logger.info(f"Sample uploaded: {sample_type} -> {filepath}")
-    return {"type": sample_type, "filename": file.filename, "loaded": True}
+    content = await file.read()
+    with open(filepath, "wb") as f:
+        f.write(content)
+    if idx == 1:
+        with open(primary, "wb") as f:
+            f.write(content)
+
+    count = len(list(SAMPLES_DIR.glob(f"{sample_type}_*.wav")))
+    logger.info(f"Sample uploaded: {sample_type} #{idx} ({count} total)")
+    return {"type": sample_type, "filename": file.filename, "loaded": True, "count": count}
 
 
 @api_router.get("/samples")
 async def list_samples():
     samples = []
     for st in VALID_SAMPLE_TYPES:
-        p = SAMPLES_DIR / f"{st}.wav"
-        samples.append({"type": st, "loaded": p.exists(), "filename": f"{st}.wav" if p.exists() else None})
+        files = sorted(SAMPLES_DIR.glob(f"{st}_*.wav"))
+        count = len(files)
+        loaded = count > 0 or (SAMPLES_DIR / f"{st}.wav").exists()
+        names = [f.name for f in files]
+        samples.append({"type": st, "loaded": loaded, "count": count,
+                        "filenames": names, "filename": names[0] if names else None})
     return samples
 
 
@@ -131,10 +158,15 @@ async def list_samples():
 async def delete_sample(sample_type: str):
     if sample_type not in VALID_SAMPLE_TYPES:
         raise HTTPException(400, "Invalid sample type")
-    p = SAMPLES_DIR / f"{sample_type}.wav"
-    if p.exists():
-        os.remove(p)
-    return {"message": f"{sample_type} deleted"}
+    # Delete all files for this type
+    for f in SAMPLES_DIR.glob(f"{sample_type}*.wav"):
+        os.remove(f)
+    return {"message": f"All {sample_type} samples deleted"}
+
+
+@api_router.get("/presets")
+async def list_presets():
+    return ARTIST_PRESETS
 
 
 @api_router.post("/beats/generate", response_model=BeatResponse)
@@ -143,24 +175,38 @@ async def generate_beat(request: BeatGenerateRequest):
     beat_dir = BEATS_DIR / beat_id
     beat_dir.mkdir(parents=True, exist_ok=True)
 
-    if request.style not in VALID_STYLES:
+    # Apply artist preset if selected
+    style = request.style
+    bpm = request.bpm
+    key = request.key
+    scale = request.scale
+
+    if request.preset and request.preset in ARTIST_PRESETS:
+        p = ARTIST_PRESETS[request.preset]
+        style = p['style']
+        bpm = p['bpm']
+        key = p['key']
+        scale = p['scale']
+
+    if style not in VALID_STYLES:
         raise HTTPException(400, f"Invalid style. Use: {VALID_STYLES}")
 
-    logger.info(f"Generating: bpm={request.bpm}, dur={request.duration}s, style={request.style}, "
-                f"key={request.key} {request.scale}, seed={request.seed}")
+    is_pro = request.mode == 'pro'
+    logger.info(f"Generating: bpm={bpm}, dur={request.duration}s, style={style}, "
+                f"key={key} {scale}, seed={request.seed}, mode={request.mode}, preset={request.preset}")
 
     beat_engine.load_user_samples(str(SAMPLES_DIR))
 
-    comp_data = await ai_composition(request.bpm, request.style, request.key, request.scale)
-    if comp_data:
-        logger.info("AI composition generated successfully")
-    else:
-        logger.info("Using algorithmic composition (AI unavailable)")
+    comp_data = await ai_composition(bpm, style, key, scale)
 
     master, stems, structure, info, midi_data = beat_engine.render_full_beat(
-        request.bpm, request.duration, request.style, request.key, request.scale,
-        seed=request.seed, ai_comp=comp_data
+        bpm, request.duration, style, key, scale,
+        seed=request.seed, ai_comp=comp_data, pro_mode=is_pro
     )
+
+    if request.preset:
+        info['preset'] = request.preset
+    info['mode'] = request.mode
 
     beat_engine.save_wav(master, str(beat_dir / "master.wav"))
     stem_names = []
@@ -195,15 +241,16 @@ async def generate_beat(request: BeatGenerateRequest):
     waveform = beat_engine.get_waveform(master, 200)
 
     now = datetime.now(timezone.utc).isoformat()
-    filename = f"trap_{request.style}_{request.bpm}bpm_{request.key}_{beat_id[:8]}.wav"
+    preset_tag = f"_{request.preset}" if request.preset else ""
+    filename = f"trap_{style}{preset_tag}_{bpm}bpm_{key}_{beat_id[:8]}.wav"
 
     beat_doc = {
         "id": beat_id,
-        "bpm": request.bpm,
+        "bpm": bpm,
         "duration": request.duration,
-        "style": request.style,
-        "key": request.key,
-        "scale": request.scale,
+        "style": style,
+        "key": key,
+        "scale": scale,
         "created_at": now,
         "waveform_data": waveform,
         "filename": filename,
@@ -295,6 +342,23 @@ async def delete_beat(beat_id: str):
         shutil.rmtree(bd, ignore_errors=True)
     await db.beats.delete_one({"id": beat_id})
     return {"message": "Beat deleted"}
+
+
+@api_router.post("/beats/{beat_id}/variation", response_model=BeatResponse)
+async def generate_variation(beat_id: str):
+    """Generate a variation of an existing beat (same params, different seed)."""
+    orig = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not orig:
+        raise HTTPException(404, "Original beat not found")
+    # Generate with new seed
+    new_seed = (hash(beat_id) % 100000) + np.random.randint(1, 10000)
+    req = BeatGenerateRequest(
+        bpm=orig["bpm"], duration=orig["duration"], style=orig["style"],
+        key=orig["key"], scale=orig["scale"], seed=new_seed,
+        mode=orig.get("info", {}).get("mode", "standard"),
+        preset=orig.get("info", {}).get("preset"),
+    )
+    return await generate_beat(req)
 
 
 app.include_router(api_router)

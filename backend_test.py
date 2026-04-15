@@ -14,12 +14,18 @@ class TrapBeatAPITester:
         self.generated_beat_ids = []
         self.uploaded_samples = []
         
-        # v3.0 features - 13 sample types
+        # v4.0 features - 13 sample types + presets + pro mode + variations
         self.all_sample_types = [
             'melody', 'counter_melody', 'arp', 'pad', 'chords',  # MELODIQUES
             'kick', 'snare', 'clap', 'hihat', 'openhat', 'perc',  # DRUMS  
             'bass808', 'fx'  # BASS & FX
         ]
+        
+        # v4.0 artist presets
+        self.expected_presets = ['metro_boomin', 'travis_scott', 'lil_baby', 'central_cee', 'southside']
+        
+        # v4.0 all 6 styles including trap_classic
+        self.all_styles = ['dark_trap', 'melodic_trap', 'aggressive_trap', 'sad_piano_trap', 'drill', 'trap_classic']
 
     def run_test(self, name, method, endpoint, expected_status, data=None, timeout=30):
         """Run a single API test"""
@@ -314,39 +320,234 @@ class TrapBeatAPITester:
         
         return all_success
 
-    def test_list_samples_v3(self):
-        """Test listing all 13 sample types in v3.0"""
+    def test_get_presets_v4(self):
+        """Test GET /api/presets endpoint (v4.0 feature)"""
         success, response = self.run_test(
-            "List All 13 Sample Types",
+            "Get Artist Presets (v4.0)",
+            "GET",
+            "presets",
+            200
+        )
+        if success:
+            print(f"   Found presets: {list(response.keys()) if isinstance(response, dict) else 'Invalid response'}")
+            
+            # Check if all 5 expected presets are present
+            if isinstance(response, dict):
+                found_presets = list(response.keys())
+                missing_presets = [p for p in self.expected_presets if p not in found_presets]
+                extra_presets = [p for p in found_presets if p not in self.expected_presets]
+                
+                if not missing_presets and not extra_presets:
+                    print("   ✅ All 5 artist presets present and correct")
+                    
+                    # Check preset structure
+                    for preset_name, preset_data in response.items():
+                        if all(key in preset_data for key in ['style', 'bpm', 'key', 'scale', 'desc']):
+                            print(f"   ✅ {preset_name}: {preset_data['style']}, {preset_data['bpm']}bpm, {preset_data['key']} {preset_data['scale']}")
+                        else:
+                            print(f"   ⚠️  {preset_name}: Missing required fields")
+                else:
+                    if missing_presets:
+                        print(f"   ⚠️  Missing presets: {missing_presets}")
+                    if extra_presets:
+                        print(f"   ⚠️  Extra presets: {extra_presets}")
+            else:
+                print("   ❌ Response is not a dictionary")
+                
+        return success, response
+
+    def test_generate_beat_with_preset(self):
+        """Test beat generation with artist preset (v4.0 feature)"""
+        test_preset = "metro_boomin"
+        success, response = self.run_test(
+            f"Generate Beat with Preset ({test_preset})",
+            "POST",
+            "beats/generate",
+            200,
+            data={"preset": test_preset, "bpm": 140, "duration": 60},
+            timeout=60
+        )
+        if success and 'id' in response:
+            self.generated_beat_ids.append(response['id'])
+            print(f"   Generated beat ID: {response['id']}")
+            
+            # Check if preset was applied
+            if response.get('info', {}).get('preset') == test_preset:
+                print(f"   ✅ Preset {test_preset} correctly applied")
+                print(f"   Style: {response.get('style')}, BPM: {response.get('bpm')}")
+            else:
+                print(f"   ⚠️  Preset may not have been applied correctly")
+                print(f"   Expected preset: {test_preset}, Got: {response.get('info', {}).get('preset')}")
+        return success, response
+
+    def test_generate_beat_pro_mode(self):
+        """Test beat generation with PRO mode (v4.0 feature)"""
+        success, response = self.run_test(
+            "Generate Beat with PRO Mode",
+            "POST",
+            "beats/generate",
+            200,
+            data={"mode": "pro", "bpm": 140, "duration": 60, "style": "dark_trap"},
+            timeout=60
+        )
+        if success and 'id' in response:
+            self.generated_beat_ids.append(response['id'])
+            print(f"   Generated beat ID: {response['id']}")
+            
+            # Check if PRO mode was applied
+            if response.get('info', {}).get('mode') == "pro":
+                print("   ✅ PRO mode correctly applied")
+            else:
+                print("   ⚠️  PRO mode may not have been applied correctly")
+                print(f"   Expected mode: pro, Got: {response.get('info', {}).get('mode')}")
+        return success, response
+
+    def test_generate_beat_variation(self):
+        """Test beat variation generation (v4.0 feature)"""
+        if not self.generated_beat_ids:
+            print("❌ No existing beat to create variation from")
+            return False
+            
+        original_beat_id = self.generated_beat_ids[0]
+        success, response = self.run_test(
+            f"Generate Beat Variation",
+            "POST",
+            f"beats/{original_beat_id}/variation",
+            200,
+            timeout=60
+        )
+        if success and 'id' in response:
+            self.generated_beat_ids.append(response['id'])
+            print(f"   Generated variation beat ID: {response['id']}")
+            print(f"   Original beat ID: {original_beat_id}")
+            
+            # Verify it's a different beat but with similar parameters
+            if response['id'] != original_beat_id:
+                print("   ✅ Variation has different ID (new beat created)")
+            else:
+                print("   ⚠️  Variation has same ID as original")
+        return success, response
+
+    def test_all_styles_v4(self):
+        """Test all 6 styles including trap_classic (v4.0 feature)"""
+        all_passed = True
+        for style in self.all_styles:
+            success, response = self.run_test(
+                f"Generate Beat with Style ({style})",
+                "POST",
+                "beats/generate",
+                200,
+                data={"style": style, "bpm": 140, "duration": 60},
+                timeout=60
+            )
+            if success and 'id' in response:
+                self.generated_beat_ids.append(response['id'])
+                if response.get('style') == style:
+                    print(f"   ✅ Style {style} correctly applied")
+                else:
+                    print(f"   ⚠️  Style may not have been applied correctly for {style}")
+            all_passed = all_passed and success
+            time.sleep(1)  # Brief pause between generations
+        
+        return all_passed
+
+    def test_multi_sample_upload(self):
+        """Test multi-sample upload support (v4.0 feature)"""
+        import wave
+        import numpy as np
+        
+        # Test uploading multiple samples for the same type
+        sample_type = 'kick'
+        
+        all_success = True
+        for i in range(3):  # Upload 3 kick samples
+            # Generate a simple test WAV file with different frequency
+            sample_rate = 44100
+            duration = 0.1  # 100ms
+            frequency = 440 + (i * 100)  # Different frequency for each sample
+            
+            t = np.linspace(0, duration, int(sample_rate * duration), False)
+            audio_data = np.sin(2 * np.pi * frequency * t)
+            audio_data = (audio_data * 32767).astype(np.int16)
+            
+            # Save to temporary file
+            test_file_path = f"/tmp/test_{sample_type}_{i+1}.wav"
+            with wave.open(test_file_path, 'w') as wav_file:
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(2)
+                wav_file.setframerate(sample_rate)
+                wav_file.writeframes(audio_data.tobytes())
+            
+            # Test upload
+            url = f"{self.api_url}/samples/upload"
+            print(f"\n🔍 Testing Multi-Sample Upload ({sample_type} #{i+1})...")
+            print(f"   URL: {url}")
+            
+            try:
+                with open(test_file_path, 'rb') as f:
+                    files = {'file': (f'test_{sample_type}_{i+1}.wav', f, 'audio/wav')}
+                    data = {'sample_type': sample_type}
+                    response = requests.post(url, files=files, data=data, timeout=30)
+                
+                self.tests_run += 1
+                
+                if response.status_code == 200:
+                    self.tests_passed += 1
+                    response_data = response.json()
+                    print(f"✅ Passed - {sample_type} #{i+1} uploaded successfully")
+                    print(f"   Count: {response_data.get('count', 'N/A')}")
+                    
+                    # Check if count is increasing
+                    expected_count = i + 1
+                    if response_data.get('count') == expected_count:
+                        print(f"   ✅ Count correctly shows {expected_count}")
+                    else:
+                        print(f"   ⚠️  Expected count {expected_count}, got {response_data.get('count')}")
+                else:
+                    print(f"❌ Failed - Status: {response.status_code}")
+                    all_success = False
+                    
+            except Exception as e:
+                print(f"❌ Failed - Error: {str(e)}")
+                all_success = False
+            finally:
+                # Clean up test file
+                if os.path.exists(test_file_path):
+                    os.remove(test_file_path)
+        
+        # Mark this type as uploaded for cleanup
+        if sample_type not in self.uploaded_samples:
+            self.uploaded_samples.append(sample_type)
+        
+        return all_success
+
+    def test_list_samples_with_count_v4(self):
+        """Test listing samples with count field (v4.0 feature)"""
+        success, response = self.run_test(
+            "List Samples with Count Field (v4.0)",
             "GET",
             "samples",
             200
         )
         if success:
             print(f"   Found {len(response)} sample types")
-            found_types = [sample.get('type') for sample in response]
             
-            # Check if all 13 expected types are present
-            missing_types = [t for t in self.all_sample_types if t not in found_types]
-            extra_types = [t for t in found_types if t not in self.all_sample_types]
-            
-            if not missing_types and not extra_types:
-                print("   ✅ All 13 sample types present and correct")
+            # Check for count field in response
+            samples_with_count = [s for s in response if 'count' in s]
+            if len(samples_with_count) == len(response):
+                print("   ✅ All samples have count field")
+                
+                # Show samples with multiple files
+                multi_samples = [s for s in response if s.get('count', 0) > 1]
+                if multi_samples:
+                    print("   Multi-samples found:")
+                    for sample in multi_samples:
+                        print(f"     {sample.get('type')}: {sample.get('count')} files")
+                else:
+                    print("   No multi-samples found (expected if no multi-uploads done)")
             else:
-                if missing_types:
-                    print(f"   ⚠️  Missing types: {missing_types}")
-                if extra_types:
-                    print(f"   ⚠️  Extra types: {extra_types}")
-            
-            # Group by categories for display
-            melodiques = [s for s in response if s.get('type') in ['melody', 'counter_melody', 'arp', 'pad', 'chords']]
-            drums = [s for s in response if s.get('type') in ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc']]
-            bass_fx = [s for s in response if s.get('type') in ['bass808', 'fx']]
-            
-            print(f"   MELODIQUES ({len(melodiques)}): {[s.get('type') for s in melodiques]}")
-            print(f"   DRUMS ({len(drums)}): {[s.get('type') for s in drums]}")
-            print(f"   BASS & FX ({len(bass_fx)}): {[s.get('type') for s in bass_fx]}")
-            
+                print(f"   ⚠️  Only {len(samples_with_count)} out of {len(response)} samples have count field")
+                
         return success, response
 
     def test_delete_sample(self):
@@ -543,7 +744,7 @@ class TrapBeatAPITester:
         return all_passed
 
 def main():
-    print("🎵 TRAP STUDIO PRO v3.0 API TESTING")
+    print("🎵 TRAP STUDIO PRO v4.0 API TESTING")
     print("=" * 50)
     
     tester = TrapBeatAPITester()
@@ -552,19 +753,32 @@ def main():
     print("\n📡 Testing API connectivity...")
     tester.test_root_endpoint()
     
-    print("\n📁 Testing sample management (v3.0 - 13 types)...")
-    tester.test_list_samples_v3()
-    tester.test_sample_upload_multiple_types()
-    tester.test_list_samples_v3()  # Check after upload
+    print("\n🎨 Testing v4.0 Artist Presets...")
+    tester.test_get_presets_v4()
     
-    print("\n🎛️ Testing beat generation...")
+    print("\n📁 Testing sample management (v4.0 - multi-sample support)...")
+    tester.test_list_samples_with_count_v4()
+    tester.test_multi_sample_upload()
+    tester.test_list_samples_with_count_v4()  # Check after upload
+    
+    print("\n🎛️ Testing beat generation with v4.0 features...")
     tester.test_generate_beat_default()
     time.sleep(2)  # Brief pause between generations
     
-    tester.test_generate_beat_custom()
+    tester.test_generate_beat_with_preset()
     time.sleep(2)
     
-    print("\n🎲 Testing seed reproducibility (v3.0)...")
+    tester.test_generate_beat_pro_mode()
+    time.sleep(2)
+    
+    print("\n🔄 Testing beat variation (v4.0)...")
+    tester.test_generate_beat_variation()
+    time.sleep(2)
+    
+    print("\n🎨 Testing all 6 styles including trap_classic (v4.0)...")
+    tester.test_all_styles_v4()
+    
+    print("\n🎲 Testing seed reproducibility...")
     tester.test_generate_beat_with_seed()
     time.sleep(2)
     
@@ -573,13 +787,13 @@ def main():
     print("\n📋 Testing beat listing...")
     tester.test_get_beats_list()
     
-    print("\n🎵 Testing audio/stem/MIDI downloads (v3.0)...")
+    print("\n🎵 Testing audio/stem/MIDI downloads...")
     if tester.generated_beat_ids:
         beat_id = tester.generated_beat_ids[0]
         tester.test_get_beat_audio(beat_id)
         tester.test_all_stems_download(beat_id)  # Test all 5 stems
-        tester.test_get_beat_midi(beat_id)  # v3.0 MIDI export
-        tester.test_get_beat_info_txt(beat_id)  # v3.0 info.txt
+        tester.test_get_beat_midi(beat_id)  # MIDI export
+        tester.test_get_beat_info_txt(beat_id)  # info.txt
         tester.test_get_beat_info(beat_id)
     
     print("\n🗑️ Testing deletion...")

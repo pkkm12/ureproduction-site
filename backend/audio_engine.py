@@ -23,6 +23,7 @@ STYLE_CONFIGS = {
     'aggressive_trap': {'timbre':'harsh_lead','oct':4,'prog':[0,3,5,6]},
     'sad_piano_trap':  {'timbre':'piano',     'oct':5,'prog':[0,5,3,6]},
     'drill':           {'timbre':'dark_bell', 'oct':4,'prog':[0,5,1,6]},
+    'trap_classic':    {'timbre':'warm_lead', 'oct':5,'prog':[0,3,5,6]},
 }
 MIX = {
     'kick':.92,'snare':.88,'clap':.72,'hihat':.44,'openhat':.36,
@@ -148,20 +149,35 @@ class TrapBeatEngine:
 
     def load_user_samples(self, sample_dir):
         self.samples = {}
+        self.multi_samples = {}  # name -> [sample_array, ...]
         for name in ['kick','snare','clap','hihat','openhat','perc','bass808','fx',
                       'melody','counter_melody','arp','pad','chords']:
-            p = os.path.join(sample_dir, f'{name}.wav')
-            if os.path.exists(p):
-                try: self.samples[name] = load_sample(p)
+            # Load all numbered variants
+            variants = []
+            import glob as _glob
+            for fp in sorted(_glob.glob(os.path.join(sample_dir, f'{name}_*.wav'))):
+                try: variants.append(load_sample(fp))
                 except: pass
+            # Also check single file
+            p = os.path.join(sample_dir, f'{name}.wav')
+            if os.path.exists(p) and not variants:
+                try: variants.append(load_sample(p))
+                except: pass
+            if variants:
+                self.samples[name] = variants[0]  # primary
+                self.multi_samples[name] = variants
 
     def _gs(self, name):
-        """Get user sample. Returns None for drum/bass if not imported."""
+        """Get user sample. Returns None for drum/bass if not imported.
+        For multi-samples, randomly picks one variant."""
+        if name in self.multi_samples:
+            variants = self.multi_samples[name]
+            return variants[np.random.randint(0, len(variants))]
         if name in self.samples:
             return self.samples[name]
         if name in SAMPLE_REQUIRED:
-            return None  # No fallback — user must provide
-        return self._fb(name)  # Melodic tracks still have synth fallback
+            return None
+        return self._fb(name)
 
     def _has_sample(self, name):
         return name in self.samples
@@ -928,7 +944,7 @@ class TrapBeatEngine:
         return midi
 
     # ── FULL RENDER ──
-    def render_full_beat(self, bpm, dur_sec, style, key_name, scale_name, seed=None, ai_comp=None):
+    def render_full_beat(self, bpm, dur_sec, style, key_name, scale_name, seed=None, ai_comp=None, pro_mode=False):
         if seed is not None: np.random.seed(seed)
         else: np.random.seed()
 
@@ -1016,10 +1032,11 @@ class TrapBeatEngine:
 
             if self._has_sample('counter_melody'):
                 ctr_audio = self._loop_sample(self.samples['counter_melody'], sn) * MIX['counter']
-                if sec_type not in ['chorus']: ctr_audio *= 0
+                if sec_type not in ['chorus'] and not pro_mode: ctr_audio *= 0
             else:
-                if sec_type == 'chorus':
+                if sec_type == 'chorus' or (pro_mode and sec_type == 'verse'):
                     ctr_audio = self._render_melody(ctr_n, sd, sn, cfg['timbre'], .25) * MIX['counter']
+                    if sec_type == 'verse': ctr_audio *= .6
                 else:
                     ctr_audio = np.zeros(sn, np.float32)
 
@@ -1028,7 +1045,7 @@ class TrapBeatEngine:
             # ── HARMONY ──
             if self._has_sample('arp'):
                 arp_audio = self._loop_sample(self.samples['arp'], sn) * MIX['arp']
-                if sec_type not in ['chorus']: arp_audio *= 0
+                if sec_type not in ['chorus'] and not pro_mode: arp_audio *= 0
             else:
                 arp_audio = np.zeros(sn, np.float32)
 
