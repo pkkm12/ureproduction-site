@@ -67,6 +67,10 @@ function SampleSlot({ type, label, required, isLoaded, filename, onUpload, onDel
         {isLoaded ? <button data-testid={`del-sample-${type}`} onClick={e => { e.stopPropagation(); onDelete(type); }} className="opacity-0 group-hover:opacity-100"><X className="w-2.5 h-2.5 text-[#8A8A93] hover:text-[#F94144]" /></button>
           : <Upload className="w-2.5 h-2.5 text-[#8A8A93]" />}
       </div>
+      {isLoaded && <p className="font-mono text-[7px] text-[#10B981] mt-0.5 truncate">{filename}</p>}
+      {!isLoaded && <p className="font-mono text-[6px] text-[#8A8A93]/40 mt-0.5">
+        {["kick","snare","clap","hihat","openhat","perc","bass808","fx"].includes(type) ? "silence sans WAV" : "synth auto"}
+      </p>}
     </div>
   );
 }
@@ -263,7 +267,8 @@ export default function BeatGenerator() {
                   </div>
                 </div>
               ))}
-              <p className="font-mono text-[7px] text-[#8A8A93] mt-2">* Sons auto-generes si non importes</p>
+              <p className="font-mono text-[7px] text-[#8A8A93] mt-2">Importe tes WAV pour le rendu audio. Sans sample = silence (patterns MIDI toujours generes).</p>
+              <p className="font-mono text-[7px] text-[#4361EE] mt-1">Workflow pro : Genere → Exporte MIDI → Finalise dans FL Studio</p>
             </div>
           </div>
 

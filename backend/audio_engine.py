@@ -30,6 +30,9 @@ MIX = {
     'counter':.32,'chords':.32,'arp':.24,'pad':.22,
 }
 
+# Tracks that require user samples — NO auto-generated sound
+SAMPLE_REQUIRED = {'kick','snare','clap','hihat','openhat','perc','bass808','fx'}
+
 # ── FIXED PATTERNS (16 steps = 1 bar) ──
 # Kick: core 0,6,10,14 + variations
 KICK_A = [1,0,0,0, 0,0,1,0, 0,0,1,0, 0,0,1,0]      # base
@@ -144,7 +147,12 @@ class TrapBeatEngine:
                 except: pass
 
     def _gs(self, name):
-        return self.samples[name] if name in self.samples else self._fb(name)
+        """Get user sample. Returns None for drum/bass if not imported."""
+        if name in self.samples:
+            return self.samples[name]
+        if name in SAMPLE_REQUIRED:
+            return None  # No fallback — user must provide
+        return self._fb(name)  # Melodic tracks still have synth fallback
 
     def _has_sample(self, name):
         return name in self.samples
@@ -719,6 +727,7 @@ class TrapBeatEngine:
         silence_mask = np.ones(tot, np.float32)  # 1=sound, 0=silence
         bar_offset = 0
         fx = self._gs('fx')
+        has_fx = fx is not None
 
         for i, (sec_type, bars) in enumerate(structure):
             sec_start = int(bar_offset * spb_sec * self.sr)
@@ -772,7 +781,7 @@ class TrapBeatEngine:
                     a[crash_start:end] += crash[:end - crash_start]
 
             # FX sample at boundary
-            if i > 0 and sec_start < tot:
+            if i > 0 and sec_start < tot and has_fx:
                 end = min(sec_start + len(fx), tot)
                 a[sec_start:end] += fx[:end - sec_start] * .35
 
@@ -780,28 +789,83 @@ class TrapBeatEngine:
 
         return a, silence_mask
 
-    # ── MIDI ──
-    def generate_midi(self, bpm, all_melody, all_bass, all_chords):
+    # ── MIDI MULTI-TRACK (FL Studio compatible) ──
+    def generate_midi(self, bpm, all_patterns):
+        """Generate multi-track MIDI: 1 track per instrument."""
         try:
             from midiutil import MIDIFile
         except ImportError:
             return None
-        midi = MIDIFile(3); step_beats = 0.25
-        for track, (name, notes) in enumerate([
-            ('Melody', all_melody), ('808 Bass', all_bass), ('Chords', all_chords)
-        ]):
+
+        step_beats = 0.25  # 1/16th note
+        track_count = 10
+        midi = MIDIFile(track_count)
+
+        # Drums: each on own track+channel, GM note numbers
+        drum_defs = [
+            (0, 'Kick', 36), (1, 'Snare', 38), (2, 'Clap', 39),
+            (3, 'Hi-Hat', 42), (4, 'Open Hat', 46), (5, 'Percussion', 37),
+        ]
+        drum_keys = ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc']
+
+        for (track, name, gm_note), key in zip(drum_defs, drum_keys):
             midi.addTrackName(track, 0, name)
             midi.addTempo(track, 0, bpm)
-            if isinstance(notes[0] if notes else 0, (list, tuple)):
-                for step, chord in enumerate(notes):
-                    if chord:
-                        for n in chord:
-                            if n > 0:
-                                midi.addNote(track,0,int(n),step*step_beats*4,4*step_beats,100)
-            else:
-                for step, note in enumerate(notes):
-                    if note and note > 0:
-                        midi.addNote(track,0,int(note),step*step_beats,2*step_beats,100)
+            pat = all_patterns.get(key, [])
+            for step, vel in enumerate(pat):
+                if abs(vel) < .01:
+                    continue
+                if vel > 0:
+                    velocity = int(min(127, vel * 127))
+                    midi.addNote(track, track, gm_note, step * step_beats, step_beats, velocity)
+                else:
+                    # Roll → 3 hits
+                    rv = abs(vel)
+                    for r in range(3):
+                        v = int(min(127, rv * (.5 + r * .2) * 127))
+                        t = step * step_beats + r * step_beats / 3
+                        midi.addNote(track, track, gm_note, t, step_beats / 3, v)
+
+        # 808 Bass (track 6)
+        midi.addTrackName(6, 0, '808 Bass')
+        midi.addTempo(6, 0, bpm)
+        bass = all_patterns.get('bass', [])
+        for step, note in enumerate(bass):
+            if not note or note <= 0:
+                continue
+            dur = 2 * step_beats
+            for f in range(step + 1, len(bass)):
+                if bass[f] > 0:
+                    dur = (f - step) * step_beats
+                    break
+            midi.addNote(6, 6, int(note), step * step_beats, dur, 100)
+
+        # Melody (track 7)
+        midi.addTrackName(7, 0, 'Melody')
+        midi.addTempo(7, 0, bpm)
+        for step, note in enumerate(all_patterns.get('melody', [])):
+            if note and note > 0:
+                midi.addNote(7, 7, int(note), step * step_beats, 3 * step_beats, 100)
+
+        # Counter Melody (track 8)
+        midi.addTrackName(8, 0, 'Counter Melody')
+        midi.addTempo(8, 0, bpm)
+        for step, note in enumerate(all_patterns.get('counter', [])):
+            if note and note > 0:
+                midi.addNote(8, 8, int(note), step * step_beats, 3 * step_beats, 85)
+
+        # Chords (track 9)
+        midi.addTrackName(9, 0, 'Chords')
+        midi.addTempo(9, 0, bpm)
+        chords = all_patterns.get('chords', [])
+        for bar_idx, chord in enumerate(chords):
+            if not chord:
+                continue
+            time = bar_idx * 4  # 1 bar = 4 beats
+            for n in chord:
+                if n > 0:
+                    midi.addNote(9, 9, int(n), time, 8, 90)  # 2-bar sustain
+
         return midi
 
     # ── FULL RENDER ──
@@ -817,7 +881,10 @@ class TrapBeatEngine:
         stems = {k: np.zeros(tot, np.float32) for k in ['drums','melody','harmony','bass','fx']}
         cfg = STYLE_CONFIGS.get(style, STYLE_CONFIGS['dark_trap'])
         bo = 0
-        all_melody_notes = []; all_bass_notes = []; all_chord_notes = []
+
+        # Collect ALL patterns for multi-track MIDI export
+        all_p = {k: [] for k in ['kick','snare','clap','hihat','openhat','perc',
+                                  'bass','melody','counter','chords']}
 
         ai_prog = ai_comp.get('progression') if ai_comp else None
         verse_mel = ai_comp.get('verse_melody') if ai_comp else None
@@ -825,46 +892,74 @@ class TrapBeatEngine:
         verse_bass = ai_comp.get('verse_bass') if ai_comp else None
         chorus_bass = ai_comp.get('chorus_bass') if ai_comp else None
 
+        # Pre-fetch user samples (None = not imported → silence for drums)
+        s_kick = self._gs('kick')
+        s_snare = self._gs('snare')
+        s_clap = self._gs('clap')
+        s_hihat = self._gs('hihat')
+        s_openhat = self._gs('openhat')
+        s_perc = self._gs('perc')
+        s_808 = self._gs('bass808')
+
         for sec_type, bars in structure:
             ss = int(bo * spb * self.sr); sn = int(bars * spb * self.sr)
             ai_mel = chorus_mel if sec_type == 'chorus' else verse_mel
             ai_bas = chorus_bass if sec_type == 'chorus' else verse_bass
 
-            # ── DRUMS (humanized) ──
-            kick = self._place_human(self._gs('kick'), self._kick_p(style, sec_type, bars), sd, sn, humanize_ms=2)
-            snare = self._place_human(self._gs('snare'), self._snare_p(style, sec_type, bars), sd, sn, humanize_ms=0)
-            clap = self._place_human(self._gs('clap'), self._clap_p(style, sec_type, bars), sd, sn, humanize_ms=1)
-            hh = self._place_hh_pro(self._gs('hihat'), self._hh_p(style, sec_type, bars), sd, sn)
-            oh = self._place_human(self._gs('openhat'), self._oh_p(style, sec_type, bars), sd, sn, humanize_ms=0)
-            perc = self._place_human(self._gs('perc'), self._perc_p(style, sec_type, bars), sd, sn, humanize_ms=4)
-
-            drums = (kick*MIX['kick'] + snare*MIX['snare'] + clap*MIX['clap'] +
-                     hh*MIX['hihat'] + oh*MIX['openhat'] + perc*MIX['perc'])
-            end = min(ss+sn, tot); al = end - ss
-            stems['drums'][ss:end] += drums[:al]
-
-            # ── BASS (with slides) ──
+            # ── Generate ALL patterns (always – needed for MIDI) ──
+            kick_pat = self._kick_p(style, sec_type, bars)
+            snare_pat = self._snare_p(style, sec_type, bars)
+            clap_pat = self._clap_p(style, sec_type, bars)
+            hh_pat = self._hh_p(style, sec_type, bars)
+            oh_pat = self._oh_p(style, sec_type, bars)
+            perc_pat = self._perc_p(style, sec_type, bars)
             bass_n = self._bass_notes(root, scale_name, style, sec_type, bars, ai_bas)
-            all_bass_notes.extend(bass_n.tolist())
-            bass_a = self._place_808_pro(self._gs('bass808'), bass_n, sd, sn)
-            stems['bass'][ss:end] += bass_a[:al] * MIX['bass808']
+            mel_n = self._melody_notes(root, scale_name, style, sec_type, bars, ai_mel)
+            ctr_n = self._melody_notes(root, scale_name, style, sec_type, bars) if sec_type == 'chorus' else np.zeros(bars * 16, np.int32)
+            chord_n = self._chord_notes(root, scale_name, style, sec_type, bars, ai_prog)
 
-            # ── MELODY ──
+            # Collect for MIDI
+            all_p['kick'].extend(kick_pat.tolist())
+            all_p['snare'].extend(snare_pat.tolist())
+            all_p['clap'].extend(clap_pat.tolist())
+            all_p['hihat'].extend(hh_pat.tolist())
+            all_p['openhat'].extend(oh_pat.tolist())
+            all_p['perc'].extend(perc_pat.tolist())
+            all_p['bass'].extend(bass_n.tolist())
+            all_p['melody'].extend(mel_n.tolist())
+            all_p['counter'].extend(ctr_n.tolist() if hasattr(ctr_n, 'tolist') else list(ctr_n))
+            all_p['chords'].extend(chord_n)
+
+            end = min(ss + sn, tot); al = end - ss
+
+            # ── DRUMS: audio ONLY if user sample exists, else silence ──
+            kick_a = self._place_human(s_kick, kick_pat, sd, sn, 2) * MIX['kick'] if s_kick is not None else np.zeros(sn, np.float32)
+            snare_a = self._place_human(s_snare, snare_pat, sd, sn, 0) * MIX['snare'] if s_snare is not None else np.zeros(sn, np.float32)
+            clap_a = self._place_human(s_clap, clap_pat, sd, sn, 1) * MIX['clap'] if s_clap is not None else np.zeros(sn, np.float32)
+            hh_a = self._place_hh_pro(s_hihat, hh_pat, sd, sn) * MIX['hihat'] if s_hihat is not None else np.zeros(sn, np.float32)
+            oh_a = self._place_human(s_openhat, oh_pat, sd, sn, 0) * MIX['openhat'] if s_openhat is not None else np.zeros(sn, np.float32)
+            perc_a = self._place_human(s_perc, perc_pat, sd, sn, 4) * MIX['perc'] if s_perc is not None else np.zeros(sn, np.float32)
+
+            stems['drums'][ss:end] += (kick_a + snare_a + clap_a + hh_a + oh_a + perc_a)[:al]
+
+            # ── BASS: audio only if user 808 exists ──
+            if s_808 is not None:
+                bass_a = self._place_808_pro(s_808, bass_n, sd, sn) * MIX['bass808']
+            else:
+                bass_a = np.zeros(sn, np.float32)
+            stems['bass'][ss:end] += bass_a[:al]
+
+            # ── MELODY (synth fallback kept for melodic tracks) ──
             if self._has_sample('melody'):
                 mel_audio = self._loop_sample(self.samples['melody'], sn) * MIX['melody']
             else:
-                mel_n = self._melody_notes(root, scale_name, style, sec_type, bars, ai_mel)
-                all_melody_notes.extend(mel_n.tolist())
                 mel_audio = self._render_melody(mel_n, sd, sn, cfg['timbre'], .5) * MIX['melody']
 
-            # Counter melody: only in chorus (arrangement)
             if self._has_sample('counter_melody'):
                 ctr_audio = self._loop_sample(self.samples['counter_melody'], sn) * MIX['counter']
-                if sec_type not in ['chorus']:
-                    ctr_audio *= 0  # silent in non-chorus
+                if sec_type not in ['chorus']: ctr_audio *= 0
             else:
                 if sec_type == 'chorus':
-                    ctr_n = self._melody_notes(root, scale_name, style, sec_type, bars)
                     ctr_audio = self._render_melody(ctr_n, sd, sn, cfg['timbre'], .25) * MIX['counter']
                 else:
                     ctr_audio = np.zeros(sn, np.float32)
@@ -874,13 +969,10 @@ class TrapBeatEngine:
             # ── HARMONY ──
             if self._has_sample('arp'):
                 arp_audio = self._loop_sample(self.samples['arp'], sn) * MIX['arp']
-                if sec_type not in ['chorus']:
-                    arp_audio *= 0
+                if sec_type not in ['chorus']: arp_audio *= 0
             else:
                 arp_audio = np.zeros(sn, np.float32)
 
-            chord_n = self._chord_notes(root, scale_name, style, sec_type, bars, ai_prog)
-            all_chord_notes.extend(chord_n)
             if self._has_sample('chords'):
                 chords_audio = self._loop_sample(self.samples['chords'], sn) * MIX['chords']
             else:
@@ -889,42 +981,40 @@ class TrapBeatEngine:
             if self._has_sample('pad'):
                 pad_audio = self._loop_sample(self.samples['pad'], sn) * MIX['pad']
             else:
-                pad_audio = self._render_pad(root, bars*spb, sn) * MIX['pad']
+                pad_audio = self._render_pad(root, bars * spb, sn) * MIX['pad']
                 if sec_type == 'intro':
-                    # Fade pad in during intro
-                    fade_in = np.linspace(0, 1, sn)
-                    pad_audio *= fade_in
+                    pad_audio *= np.linspace(0, 1, sn)
 
             stems['harmony'][ss:end] += (chords_audio[:al] + pad_audio[:al] + arp_audio[:al])
             bo += bars
 
-        # ── TRANSITIONS (risers, impacts, silences) ──
+        # ── TRANSITIONS ──
         fx_audio, silence_mask = self._render_transitions(structure, tot, spb, sd)
         stems['fx'] = fx_audio
 
         # ── MASTER MIX ──
         master = np.zeros(tot, np.float32)
-        sm = {'drums':.85, 'melody':.7, 'harmony':.5, 'bass':.9, 'fx':.4}
+        sm = {'drums': .85, 'melody': .7, 'harmony': .5, 'bass': .9, 'fx': .4}
         for name, audio in stems.items():
             master += audio * sm.get(name, .5)
-
-        # Apply silence mask (pre-drop silences)
         master *= silence_mask
-
         pk = np.max(np.abs(master))
         if pk > 0: master = master / pk * .92
-
         for name in stems:
             p = np.max(np.abs(stems[name]))
             if p > 0: stems[name] = stems[name] / p * .9
 
+        loaded = [n for n in SAMPLE_REQUIRED if n in self.samples]
         info = {
             'bpm': bpm, 'key': f"{key_name} {scale_name.replace('_',' ')}",
             'style': style.replace('_',' '), 'duration_seconds': round(td, 1),
-            'structure': [(s,b) for s,b in structure], 'total_bars': tb,
+            'structure': [(s, b) for s, b in structure], 'total_bars': tb,
             'seed': seed, 'ai_enhanced': ai_comp is not None,
+            'loaded_samples': loaded,
+            'midi_tracks': ['Kick','Snare','Clap','Hi-Hat','Open Hat','Percussion',
+                            '808 Bass','Melody','Counter Melody','Chords'],
         }
-        midi_data = self.generate_midi(bpm, all_melody_notes, all_bass_notes, all_chord_notes)
+        midi_data = self.generate_midi(bpm, all_p)
         return master, stems, structure, info, midi_data
 
     def save_wav(self, audio, fp):
