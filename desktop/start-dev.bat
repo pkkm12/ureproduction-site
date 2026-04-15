@@ -1,53 +1,45 @@
 @echo off
 chcp 65001 >nul
-title Trap Studio Pro - Lancement rapide
+title Trap Studio Pro
 color 0F
 
 echo.
-echo  ========================================
-echo   TRAP STUDIO PRO - Lancement rapide
-echo  ========================================
+echo  TRAP STUDIO PRO - Lancement rapide
 echo.
 
-:: Install Python deps
-echo  Installation des dependances Python...
+:: Python deps
+echo  [1/3] Dependances Python...
 cd /d "%~dp0..\backend"
 if exist "requirements-desktop.txt" (
-    pip install -r requirements-desktop.txt -q
+    pip install -r requirements-desktop.txt -q 2>nul
 ) else (
-    pip install -r requirements.txt -q
+    pip install -r requirements.txt -q 2>nul
 )
 echo  [OK]
-echo.
 
-:: Build frontend if not already done
-cd /d "%~dp0..\frontend"
-if not exist "build" (
-    echo  Premiere utilisation : build du frontend...
-    if not exist "node_modules" (
-        call npm install
-    )
-    set REACT_APP_BACKEND_URL=http://localhost:8001
+:: Build frontend if needed
+echo  [2/3] Verification du frontend...
+if not exist "%~dp0..\backend\static\index.html" (
+    echo  Frontend non compile, build en cours...
+    cd /d "%~dp0..\frontend"
+    if not exist "node_modules" call npm install
+    set REACT_APP_BACKEND_URL=
     call npm run build
     if exist "%~dp0..\backend\static" rmdir /s /q "%~dp0..\backend\static"
+    mkdir "%~dp0..\backend\static"
     xcopy /s /e /q /y "build\*" "%~dp0..\backend\static\" >nul
-    echo  [OK]
+    echo  Frontend compile !
 ) else (
-    if not exist "%~dp0..\backend\static" (
-        xcopy /s /e /q /y "build\*" "%~dp0..\backend\static\" >nul
-    )
+    echo  Frontend deja compile [OK]
 )
-echo.
 
-:: Install Electron deps
+:: Electron deps
+echo  [3/3] Lancement...
 cd /d "%~dp0"
-if not exist "node_modules" (
-    echo  Installation d'Electron...
-    call npm install
-)
+if not exist "node_modules" call npm install
 
-:: Launch
-echo  Lancement de Trap Studio Pro...
-echo  (Ferme cette fenetre pour arreter l'application)
+echo.
+echo  Trap Studio Pro demarre...
+echo  (Ferme cette fenetre pour arreter)
 echo.
 call npm start

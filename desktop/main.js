@@ -1,5 +1,5 @@
 const { app, BrowserWindow, shell, dialog } = require("electron");
-const { spawn } = require("child_process");
+const { spawn, execSync } = require("child_process");
 const path = require("path");
 const http = require("http");
 const fs = require("fs");
@@ -8,18 +8,23 @@ const PORT = 8001;
 const isDev = process.argv.includes("--dev");
 let pythonProcess = null;
 let mainWindow = null;
-let loadingWindow = null;
 
+// ── Logging ──
+function log(msg) {
+  const ts = new Date().toLocaleTimeString();
+  console.log(`[${ts}] ${msg}`);
+}
+
+// ── Python detection ──
 function getPythonCommand() {
   const cmds =
     process.platform === "win32"
-      ? ["python", "python3", "py"]
+      ? ["python", "py", "python3"]
       : ["python3", "python"];
   for (const cmd of cmds) {
     try {
-      require("child_process").execSync(`${cmd} --version`, {
-        stdio: "ignore",
-      });
+      const ver = execSync(`${cmd} --version`, { encoding: "utf-8" }).trim();
+      log(`Found: ${ver} (${cmd})`);
       return cmd;
     } catch (e) {
       continue;
@@ -28,6 +33,7 @@ function getPythonCommand() {
   return null;
 }
 
+// ── Backend directory ──
 function getBackendDir() {
   if (isDev) {
     return path.join(__dirname, "..", "backend");
@@ -35,57 +41,73 @@ function getBackendDir() {
   return path.join(process.resourcesPath, "backend");
 }
 
+// ── Check if frontend build exists ──
+function checkFrontendBuild() {
+  const backendDir = getBackendDir();
+  const staticDir = path.join(backendDir, "static");
+  const indexFile = path.join(staticDir, "index.html");
+  if (fs.existsSync(indexFile)) {
+    log(`Frontend build found: ${indexFile}`);
+    return true;
+  }
+  log(`WARNING: No frontend build at ${staticDir}`);
+  return false;
+}
+
+// ── Wait for backend to respond ──
 function waitForServer() {
   return new Promise((resolve, reject) => {
     let attempts = 0;
-    const maxAttempts = 90;
+    const maxAttempts = 60;
     const check = () => {
       attempts++;
-      const req = http.get(`http://localhost:${PORT}/api/`, (res) => {
-        if (res.statusCode === 200) {
+      if (attempts > maxAttempts) {
+        reject(new Error("Le serveur ne demarre pas (timeout 60s)"));
+        return;
+      }
+      const req = http.get(`http://127.0.0.1:${PORT}/api/`, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => {
+          log(`Server responded: ${res.statusCode} (attempt ${attempts})`);
           resolve();
-        } else if (attempts < maxAttempts) {
-          setTimeout(check, 1000);
-        } else {
-          reject(new Error("Le serveur ne repond pas (timeout 90s)"));
-        }
+        });
       });
-      req.on("error", () => {
-        if (attempts < maxAttempts) {
-          setTimeout(check, 1000);
-        } else {
-          reject(new Error("Le serveur ne demarre pas (timeout 90s)"));
-        }
-      });
+      req.on("error", () => setTimeout(check, 1000));
       req.setTimeout(2000, () => {
         req.destroy();
-        if (attempts < maxAttempts) {
-          setTimeout(check, 1000);
-        }
+        setTimeout(check, 1000);
       });
     };
     check();
   });
 }
 
+// ── Start Python backend ──
 function startBackend() {
   return new Promise((resolve, reject) => {
     const pythonCmd = getPythonCommand();
     if (!pythonCmd) {
       reject(
         new Error(
-          "Python non trouve !\n\nInstalle Python 3.10+ depuis python.org\nCoche 'Add Python to PATH' pendant l'installation."
+          "Python non trouve !\n\n" +
+            "1. Telecharge Python depuis: https://www.python.org/downloads/\n" +
+            "2. IMPORTANT: Coche 'Add Python to PATH'\n" +
+            "3. Redemarre ton PC\n" +
+            "4. Relance Trap Studio Pro"
         )
       );
       return;
     }
 
     const backendDir = getBackendDir();
-    if (!fs.existsSync(path.join(backendDir, "server.py"))) {
-      reject(new Error(`server.py introuvable dans:\n${backendDir}`));
+    const serverPy = path.join(backendDir, "server.py");
+    if (!fs.existsSync(serverPy)) {
+      reject(new Error(`Fichier introuvable:\n${serverPy}`));
       return;
     }
 
+    // Environment
     const env = {
       ...process.env,
       DESKTOP_MODE: "true",
@@ -93,47 +115,97 @@ function startBackend() {
       TRAP_DATA_DIR: path.join(app.getPath("userData"), "data"),
     };
 
-    // Load .env file
+    // Load .env
     const envFile = path.join(backendDir, ".env");
     if (fs.existsSync(envFile)) {
       fs.readFileSync(envFile, "utf-8")
         .split("\n")
         .forEach((line) => {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith("#")) return;
-          const eqIdx = trimmed.indexOf("=");
-          if (eqIdx > 0) {
-            env[trimmed.slice(0, eqIdx).trim()] = trimmed.slice(eqIdx + 1).trim();
-          }
+          const t = line.trim();
+          if (!t || t.startsWith("#")) return;
+          const i = t.indexOf("=");
+          if (i > 0) env[t.slice(0, i).trim()] = t.slice(i + 1).trim();
         });
     }
 
-    console.log(`[Electron] Starting: ${pythonCmd} -m uvicorn server:app --port ${PORT}`);
-    console.log(`[Electron] CWD: ${backendDir}`);
+    log(`Backend dir: ${backendDir}`);
+    log(`Starting: ${pythonCmd} -m uvicorn server:app --port ${PORT}`);
 
     pythonProcess = spawn(
       pythonCmd,
-      ["-u", "-m", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", String(PORT)],
+      [
+        "-u",
+        "-m",
+        "uvicorn",
+        "server:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(PORT),
+      ],
       { cwd: backendDir, env, stdio: ["ignore", "pipe", "pipe"] }
     );
 
-    pythonProcess.stdout.on("data", (d) => console.log(`[Backend] ${d.toString().trim()}`));
-    pythonProcess.stderr.on("data", (d) => console.log(`[Backend] ${d.toString().trim()}`));
+    pythonProcess.stdout.on("data", (d) => log(`[py] ${d.toString().trim()}`));
+    pythonProcess.stderr.on("data", (d) => log(`[py] ${d.toString().trim()}`));
     pythonProcess.on("error", (err) =>
-      reject(new Error(`Erreur lancement backend:\n${err.message}`))
+      reject(new Error(`Backend error: ${err.message}`))
     );
     pythonProcess.on("exit", (code) => {
       if (code !== 0 && code !== null) {
-        console.error(`[Electron] Backend exit code: ${code}`);
+        log(`Backend crashed with code ${code}`);
       }
     });
 
-    // Wait for server to respond
     waitForServer().then(resolve).catch(reject);
   });
 }
 
+// ── Diagnostic HTML (shown when frontend build is missing) ──
+function getDiagnosticHTML() {
+  const backendDir = getBackendDir();
+  return `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Trap Studio Pro</title>
+<style>
+  body{margin:0;background:#09090B;color:#fff;font-family:'Segoe UI',Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .box{max-width:520px;padding:40px;text-align:center}
+  .logo{width:64px;height:64px;background:#F94144;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:32px;margin-bottom:20px}
+  h1{font-size:22px;letter-spacing:2px;margin:0 0 8px}
+  .sub{font-size:12px;color:#8A8A93;margin:0 0 24px;letter-spacing:1px}
+  .msg{background:#1a1a1e;border:1px solid #27272A;border-radius:8px;padding:20px;text-align:left;margin:16px 0}
+  .msg h2{font-size:14px;color:#F94144;margin:0 0 12px}
+  .msg p{font-size:12px;color:#ccc;line-height:1.7;margin:4px 0}
+  .cmd{background:#09090B;border:1px solid #27272A;border-radius:4px;padding:8px 12px;font-family:'Consolas',monospace;font-size:11px;color:#10B981;margin:6px 0;display:block;text-align:left}
+  .ok{color:#10B981;font-size:13px;margin-top:20px}
+  .path{font-size:10px;color:#555;word-break:break-all;margin-top:16px}
+</style></head><body>
+<div class="box">
+  <div class="logo">&#9889;</div>
+  <h1>TRAP STUDIO PRO</h1>
+  <p class="sub">MOTEUR AUDIO OK - INTERFACE NON COMPILEE</p>
+  <div class="msg">
+    <h2>Le backend fonctionne, mais le frontend n'est pas compile.</h2>
+    <p>Ouvre un terminal (cmd) et lance ces commandes :</p>
+    <code class="cmd">cd frontend</code>
+    <code class="cmd">npm install</code>
+    <code class="cmd">set REACT_APP_BACKEND_URL=http://localhost:8001</code>
+    <code class="cmd">npm run build</code>
+    <p>Puis copie le contenu :</p>
+    <code class="cmd">xcopy /s /e /y build\\* ..\\backend\\static\\</code>
+    <p>Ou utilise simplement :</p>
+    <code class="cmd">cd desktop</code>
+    <code class="cmd">build.bat</code>
+  </div>
+  <p class="ok">Le serveur API repond sur http://localhost:${PORT}/api/</p>
+  <p class="path">Backend: ${backendDir}</p>
+</div>
+</body></html>`;
+}
+
+// ── Main window ──
 function createWindow() {
+  const hasBuild = checkFrontendBuild();
+
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -142,7 +214,7 @@ function createWindow() {
     title: "Trap Studio Pro",
     icon: path.join(__dirname, "icon.png"),
     backgroundColor: "#09090B",
-    show: false, // Don't show until ready
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -151,30 +223,60 @@ function createWindow() {
     autoHideMenuBar: true,
   });
 
-  mainWindow.loadURL(`http://localhost:${PORT}`);
-
-  // Show window only when content is fully loaded
-  mainWindow.webContents.on("did-finish-load", () => {
-    // Close loading window if still open
-    if (loadingWindow && !loadingWindow.isDestroyed()) {
-      loadingWindow.close();
-      loadingWindow = null;
-    }
-    mainWindow.show();
-    mainWindow.focus();
+  // ── Error & debug logging ──
+  mainWindow.webContents.on("did-fail-load", (e, code, desc, url) => {
+    log(`LOAD FAILED: ${code} ${desc} at ${url}`);
+    // Show diagnostic page on load failure
+    mainWindow.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(getDiagnosticHTML())}`
+    );
   });
 
-  // Fallback: show after 8 seconds even if did-finish-load hasn't fired
-  setTimeout(() => {
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
-      if (loadingWindow && !loadingWindow.isDestroyed()) {
-        loadingWindow.close();
-        loadingWindow = null;
-      }
+  mainWindow.webContents.on("console-message", (e, level, msg) => {
+    if (level >= 2) log(`[renderer] ${msg}`);
+  });
+
+  mainWindow.webContents.on(
+    "render-process-gone",
+    (e, details) => {
+      log(`Renderer crashed: ${details.reason}`);
+    }
+  );
+
+  // ── Show window when page loads ──
+  mainWindow.webContents.on("did-finish-load", () => {
+    log("did-finish-load fired");
+    if (!mainWindow.isVisible()) {
       mainWindow.show();
       mainWindow.focus();
     }
-  }, 8000);
+  });
+
+  // ── Fallback: always show after 5s ──
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      log("Fallback show after 5s");
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  }, 5000);
+
+  // ── DevTools in dev mode ──
+  if (isDev) {
+    mainWindow.webContents.openDevTools({ mode: "bottom" });
+  }
+
+  // ── Load the page ──
+  if (hasBuild) {
+    const url = `http://127.0.0.1:${PORT}`;
+    log(`Loading frontend: ${url}`);
+    mainWindow.loadURL(url);
+  } else {
+    log("No build found, showing diagnostic page");
+    mainWindow.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(getDiagnosticHTML())}`
+    );
+  }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -186,52 +288,25 @@ function createWindow() {
   });
 }
 
-function createLoadingWindow() {
-  const win = new BrowserWindow({
-    width: 420,
-    height: 280,
-    frame: false,
-    resizable: false,
-    backgroundColor: "#09090B",
-    alwaysOnTop: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
-  });
-
-  const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-body{margin:0;background:#09090B;color:#fff;font-family:'Segoe UI',monospace;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;-webkit-app-region:drag}
-.logo{width:56px;height:56px;background:#F94144;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:26px;margin-bottom:14px}
-h1{font-size:16px;letter-spacing:3px;margin:0 0 6px;font-weight:700}
-p{font-size:10px;color:#8A8A93;letter-spacing:2px;margin:0 0 20px}
-.bar{width:180px;height:3px;background:#27272A;border-radius:2px;overflow:hidden}
-.fill{height:100%;background:#F94144;border-radius:2px;animation:slide 1.2s ease-in-out infinite}
-@keyframes slide{0%{width:5%;margin-left:0}50%{width:35%;margin-left:40%}100%{width:5%;margin-left:95%}}
-</style></head><body>
-<div class="logo">&#9889;</div>
-<h1>TRAP STUDIO PRO</h1>
-<p>DEMARRAGE DU MOTEUR...</p>
-<div class="bar"><div class="fill"></div></div>
-</body></html>`;
-
-  win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-  return win;
-}
-
+// ── App lifecycle ──
 app.whenReady().then(async () => {
-  loadingWindow = createLoadingWindow();
+  log("Trap Studio Pro starting...");
 
   try {
     await startBackend();
-    console.log("[Electron] Backend ready, opening main window...");
+    log("Backend ready!");
     createWindow();
   } catch (err) {
-    console.error("[Electron] Startup error:", err.message);
-    if (loadingWindow && !loadingWindow.isDestroyed()) {
-      loadingWindow.close();
-    }
+    log(`STARTUP ERROR: ${err.message}`);
     dialog.showErrorBox(
       "Trap Studio Pro - Erreur",
-      `${err.message}\n\nSolutions :\n1. Verifiez que Python 3.10+ est installe\n2. Ouvrez un terminal et lancez :\n   cd backend\n   pip install -r requirements-desktop.txt\n3. Relancez l'application`
+      `${err.message}\n\n` +
+        `Solutions :\n` +
+        `1. Verifiez que Python 3.10+ est installe\n` +
+        `2. Ouvrez un terminal :\n` +
+        `   cd backend\n` +
+        `   pip install -r requirements-desktop.txt\n` +
+        `3. Relancez l'application`
     );
     app.quit();
   }

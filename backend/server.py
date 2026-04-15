@@ -641,31 +641,52 @@ app.include_router(api_router)
 
 # Desktop mode: serve React build as static files
 STATIC_DIR = ROOT_DIR / "static"
-if DESKTOP_MODE and STATIC_DIR.exists():
-    from starlette.staticfiles import StaticFiles
-    from starlette.responses import FileResponse as StarletteFileResponse
+if DESKTOP_MODE:
     import mimetypes
+    from starlette.responses import FileResponse as StarletteFileResponse, HTMLResponse
 
-    # Mount static assets (js, css, media) directly
-    static_subdir = STATIC_DIR / "static"
-    if static_subdir.exists():
-        app.mount("/static", StaticFiles(directory=str(static_subdir)), name="react-static")
+    # Mount CRA static assets if they exist
+    if (STATIC_DIR / "static").exists():
+        from starlette.staticfiles import StaticFiles
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR / "static")), name="react-static")
+
+    DIAGNOSTIC_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Trap Studio Pro</title>
+<style>body{margin:0;background:#09090B;color:#fff;font-family:'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
+.box{max-width:500px;padding:40px;text-align:center}
+.logo{width:56px;height:56px;background:#F94144;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-size:28px;margin-bottom:16px}
+h1{font-size:20px;letter-spacing:2px;margin:0 0 8px}
+.sub{font-size:11px;color:#8A8A93;letter-spacing:1px;margin:0 0 20px}
+.msg{background:#1a1a1e;border:1px solid #27272A;border-radius:6px;padding:16px;text-align:left;margin:12px 0}
+.msg p{font-size:11px;color:#ccc;line-height:1.6;margin:4px 0}
+code{background:#09090B;border:1px solid #27272A;border-radius:3px;padding:4px 8px;font-size:10px;color:#10B981;display:block;margin:4px 0}
+.ok{color:#10B981;font-size:12px;margin-top:16px}</style></head><body>
+<div class="box"><div class="logo">&#9889;</div><h1>TRAP STUDIO PRO</h1>
+<p class="sub">MOTEUR OK - FRONTEND NON COMPILE</p>
+<div class="msg"><p>Ouvre un terminal et lance :</p>
+<code>cd desktop</code><code>build.bat</code>
+<p>Ou manuellement :</p>
+<code>cd frontend && npm install && npm run build</code>
+<code>xcopy /s /e /y frontend\\build\\* backend\\static\\</code></div>
+<p class="ok">API OK: http://localhost:8001/api/</p></div></body></html>"""
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
+        # Check if static build exists (check every request in case it was added after startup)
+        index_file = STATIC_DIR / "index.html"
+        if not index_file.exists():
+            return HTMLResponse(DIAGNOSTIC_HTML)
+
         if not full_path or full_path == "/":
-            return StarletteFileResponse(str(STATIC_DIR / "index.html"), media_type="text/html")
+            return StarletteFileResponse(str(index_file), media_type="text/html")
+
         file_path = STATIC_DIR / full_path
         if file_path.is_file():
             mime, _ = mimetypes.guess_type(str(file_path))
-            return StarletteFileResponse(str(file_path), media_type=mime)
-        # SPA fallback: return index.html for any non-file route
-        return StarletteFileResponse(str(STATIC_DIR / "index.html"), media_type="text/html")
-elif DESKTOP_MODE:
-    # Static dir doesn't exist yet, serve a helpful message at root
-    @app.get("/")
-    async def desktop_no_build():
-        return {"error": "Frontend not built. Run: cd frontend && npm run build, then copy build/ to backend/static/"}
+            return StarletteFileResponse(str(file_path), media_type=mime or "application/octet-stream")
+
+        # SPA fallback
+        return StarletteFileResponse(str(index_file), media_type="text/html")
 
 
 app.add_middleware(
