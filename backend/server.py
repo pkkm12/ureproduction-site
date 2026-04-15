@@ -644,13 +644,29 @@ STATIC_DIR = ROOT_DIR / "static"
 if DESKTOP_MODE and STATIC_DIR.exists():
     from starlette.staticfiles import StaticFiles
     from starlette.responses import FileResponse as StarletteFileResponse
+    import mimetypes
+
+    # Mount static assets (js, css, media) directly
+    static_subdir = STATIC_DIR / "static"
+    if static_subdir.exists():
+        app.mount("/static", StaticFiles(directory=str(static_subdir)), name="react-static")
 
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
+        if not full_path or full_path == "/":
+            return StarletteFileResponse(str(STATIC_DIR / "index.html"), media_type="text/html")
         file_path = STATIC_DIR / full_path
         if file_path.is_file():
-            return StarletteFileResponse(str(file_path))
-        return StarletteFileResponse(str(STATIC_DIR / "index.html"))
+            mime, _ = mimetypes.guess_type(str(file_path))
+            return StarletteFileResponse(str(file_path), media_type=mime)
+        # SPA fallback: return index.html for any non-file route
+        return StarletteFileResponse(str(STATIC_DIR / "index.html"), media_type="text/html")
+elif DESKTOP_MODE:
+    # Static dir doesn't exist yet, serve a helpful message at root
+    @app.get("/")
+    async def desktop_no_build():
+        return {"error": "Frontend not built. Run: cd frontend && npm run build, then copy build/ to backend/static/"}
+
 
 app.add_middleware(
     CORSMiddleware,

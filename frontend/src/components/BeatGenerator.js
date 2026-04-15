@@ -7,7 +7,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Play, Pause, Download, Trash2, Zap, Upload, Music, Loader2, RefreshCw, FileAudio, X, ChevronDown, FolderOpen, Hash, Volume2, Sparkles, Shuffle, Crown, Drum, Piano, Waves, Mic } from "lucide-react";
 
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+// Desktop mode: if served from localhost (Electron), use relative API path
+// Web mode: use the configured backend URL
+const isDesktop = typeof window !== 'undefined' && (window.trapStudio?.isDesktop || window.location.hostname === 'localhost');
+const API_BASE = isDesktop ? '' : (process.env.REACT_APP_BACKEND_URL || '');
+const API = `${API_BASE}/api`;
 
 const SAMPLE_CATS = [
   { cat: "MELODIQUES", items: [
