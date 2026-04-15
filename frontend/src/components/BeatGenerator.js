@@ -5,7 +5,7 @@ import { Slider } from "@/components/ui/slider";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Play, Pause, Download, Trash2, Zap, Upload, Music, Loader2, RefreshCw, FileAudio, X, ChevronDown, FolderOpen, Hash, Volume2, Sparkles, Shuffle, Crown } from "lucide-react";
+import { Play, Pause, Download, Trash2, Zap, Upload, Music, Loader2, RefreshCw, FileAudio, X, ChevronDown, FolderOpen, Hash, Volume2, Sparkles, Shuffle, Crown, Drum, Piano, Waves, Mic } from "lucide-react";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -149,6 +149,10 @@ export default function BeatGenerator() {
   const [stemOpen, setStemOpen] = useState(false);
   const [stemVolumes, setStemVolumes] = useState({ drums: .85, melody: .7, harmony: .5, bass: .9, fx: .4 });
   const [exportingFolder, setExportingFolder] = useState(false);
+  const [multiBeats, setMultiBeats] = useState(null); // multi-gen results
+  const [bestId, setBestId] = useState(null);
+  const [isImproving, setIsImproving] = useState(false);
+  const [regenPart, setRegenPart] = useState(null); // which part is regenerating
   const audioRef = useRef(null);
   const progressRef = useRef(null);
 
@@ -180,17 +184,67 @@ export default function BeatGenerator() {
   };
 
   const handleGenerate = async () => {
-    setIsGenerating(true); setProgress(0);
+    setIsGenerating(true); setProgress(0); setMultiBeats(null);
     if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
     try {
       const body = { bpm, duration, style, key: musKey, scale, mode: proMode ? "pro" : "standard" };
       if (seed) body.seed = parseInt(seed, 10) || undefined;
       if (preset && preset !== "none") body.preset = preset;
       const r = await axios.post(`${API}/beats/generate`, body, { timeout: 120000 });
-      setCurrentBeat(r.data); toast.success(`Beat genere${proMode ? " (PRO)" : ""}${preset && preset !== "none" ? ` - ${preset.replace("_"," ")} type` : ""}`);
+      setCurrentBeat(r.data);
+      const score = r.data.info?.score?.overall || 0;
+      toast.success(`Beat genere ! Score: ${score}/100`);
       fetchBeats();
     } catch (e) { toast.error("Erreur generation"); }
     finally { setIsGenerating(false); }
+  };
+
+  const handleGenerateMulti = async () => {
+    setIsGenerating(true); setProgress(0); setMultiBeats(null);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const body = { bpm, duration: Math.min(duration, 120), style, key: musKey, scale, mode: proMode ? "pro" : "standard" };
+      if (seed) body.seed = parseInt(seed, 10) || undefined;
+      if (preset && preset !== "none") body.preset = preset;
+      const r = await axios.post(`${API}/beats/generate-multi`, body, { timeout: 300000 });
+      setMultiBeats(r.data.beats);
+      setBestId(r.data.best_id);
+      const bestBeat = r.data.beats.find(b => b.id === r.data.best_id) || r.data.beats[0];
+      setCurrentBeat(bestBeat);
+      toast.success(`3 beats generes ! Meilleur: ${bestBeat.info?.score?.overall || 0}/100`);
+      fetchBeats();
+    } catch (e) { toast.error("Erreur generation multiple"); }
+    finally { setIsGenerating(false); }
+  };
+
+  const handleImprove = async () => {
+    if (!currentBeat) return;
+    setIsImproving(true);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const r = await axios.post(`${API}/beats/${currentBeat.id}/improve`, {}, { timeout: 120000 });
+      const oldScore = currentBeat.info?.score?.overall || 0;
+      const newScore = r.data.info?.score?.overall || 0;
+      setCurrentBeat(r.data);
+      toast.success(`Beat ameliore ! ${oldScore} → ${newScore}/100`);
+      fetchBeats();
+    } catch (e) { toast.error("Erreur amelioration"); }
+    finally { setIsImproving(false); }
+  };
+
+  const handleRegenPart = async (part) => {
+    if (!currentBeat) return;
+    setRegenPart(part);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const r = await axios.post(`${API}/beats/${currentBeat.id}/regenerate-part`, { part }, { timeout: 120000 });
+      const oldScore = currentBeat.info?.score?.overall || 0;
+      const newScore = r.data.info?.score?.overall || 0;
+      setCurrentBeat(r.data);
+      toast.success(`${part.toUpperCase()} regenere ! ${oldScore} → ${newScore}/100`);
+      fetchBeats();
+    } catch (e) { toast.error(`Erreur regeneration ${part}`); }
+    finally { setRegenPart(null); }
   };
 
   const handleVariation = async () => {
@@ -344,18 +398,32 @@ export default function BeatGenerator() {
             </div>
             {/* ACTION BUTTONS */}
             <div className="flex gap-2">
-              <button data-testid="generate-button" onClick={handleGenerate} disabled={isGenerating}
-                className={`generate-btn flex-1 rounded-sm py-3 font-mono text-xs font-bold tracking-[0.15em] uppercase text-white flex items-center justify-center gap-2 ${isGenerating ? "animate-pulse-glow" : ""}`}>
+              <button data-testid="generate-button" onClick={handleGenerate} disabled={isGenerating || isImproving}
+                className={`flex-1 generate-btn rounded-sm py-3 font-mono text-xs font-bold tracking-[0.15em] uppercase text-white flex items-center justify-center gap-2 ${isGenerating ? "animate-pulse-glow" : ""}`}>
                 {isGenerating ? <><Loader2 className="w-4 h-4 animate-spin" /><span className="generating-indicator">GENERATION...</span></> : <><Zap className="w-4 h-4" strokeWidth={2.5} />GENERER</>}
               </button>
               <Tooltip><TooltipTrigger asChild>
-                <button data-testid="variation-button" onClick={handleVariation} disabled={isGenerating || !currentBeat}
+                <button data-testid="generate-multi-button" onClick={handleGenerateMulti} disabled={isGenerating || isImproving}
+                  className="w-10 bg-[#4361EE]/15 border border-[#4361EE]/30 rounded-sm flex items-center justify-center hover:bg-[#4361EE]/25 disabled:opacity-40 transition-colors active:scale-[0.98]">
+                  <span className="font-mono text-xs font-bold text-[#4361EE]">x3</span>
+                </button>
+              </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Generer 3 beats, garder le meilleur</TooltipContent></Tooltip>
+            </div>
+            <div className="flex gap-2">
+              <Tooltip><TooltipTrigger asChild>
+                <button data-testid="improve-button" onClick={handleImprove} disabled={isGenerating || isImproving || !currentBeat}
+                  className={`flex-1 h-9 bg-[#10B981]/15 border border-[#10B981]/30 rounded-sm flex items-center justify-center gap-1.5 hover:bg-[#10B981]/25 disabled:opacity-40 transition-colors font-mono text-[9px] uppercase tracking-wider text-[#10B981] active:scale-[0.98] ${isImproving ? "animate-pulse" : ""}`}>
+                  {isImproving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} AMELIORER IA
+                </button>
+              </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">L'IA analyse et ameliore le beat</TooltipContent></Tooltip>
+              <Tooltip><TooltipTrigger asChild>
+                <button data-testid="variation-button" onClick={handleVariation} disabled={isGenerating || isImproving || !currentBeat}
                   className="w-10 bg-[#121214] border border-[#27272A] rounded-sm flex items-center justify-center hover:bg-[#1D1D21] disabled:opacity-40 transition-colors active:scale-[0.98]">
                   <Shuffle className="w-4 h-4 text-white" />
                 </button>
-              </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Generer variation</TooltipContent></Tooltip>
+              </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Variation</TooltipContent></Tooltip>
               <Tooltip><TooltipTrigger asChild>
-                <button data-testid="regenerate-button" onClick={handleGenerate} disabled={isGenerating || !currentBeat}
+                <button data-testid="regenerate-button" onClick={handleGenerate} disabled={isGenerating || isImproving || !currentBeat}
                   className="w-10 bg-[#121214] border border-[#27272A] rounded-sm flex items-center justify-center hover:bg-[#1D1D21] disabled:opacity-40 transition-colors active:scale-[0.98]">
                   <RefreshCw className="w-4 h-4 text-white" />
                 </button>
@@ -363,8 +431,83 @@ export default function BeatGenerator() {
             </div>
           </div>
 
-          {/* RIGHT: Player + Mixer + History */}
+          {/* RIGHT: Player + Score + Mixer + History */}
           <div className="lg:col-span-5 space-y-3">
+            {/* Multi-beat selector */}
+            {multiBeats && multiBeats.length > 1 && (
+              <div data-testid="multi-selector" className="control-panel rounded-sm p-3">
+                <span className="font-mono text-[9px] tracking-wider uppercase text-[#4361EE] block mb-2">CHOISIR LE MEILLEUR BEAT</span>
+                <div className="flex gap-2">
+                  {multiBeats.map((b, i) => {
+                    const score = b.info?.score?.overall || 0;
+                    const isBest = b.id === bestId;
+                    const isSelected = b.id === currentBeat?.id;
+                    return (
+                      <button key={b.id} data-testid={`multi-beat-${i}`} onClick={() => loadBeat(b)}
+                        className={`flex-1 rounded-sm p-2 border transition-all ${isSelected ? "border-[#F94144] bg-[#F94144]/10" : isBest ? "border-[#10B981]/50 bg-[#10B981]/5" : "border-[#27272A] bg-[#121214] hover:border-[#3f3f46]"}`}>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-mono text-[8px] text-white">#{i + 1}</span>
+                          {isBest && <span className="font-mono text-[7px] text-[#10B981] bg-[#10B981]/10 px-1 rounded">BEST</span>}
+                        </div>
+                        <div className="font-mono text-lg font-bold text-white">{score}</div>
+                        <div className="font-mono text-[7px] text-[#8A8A93]">/ 100</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Score display */}
+            {currentBeat?.info?.score && (
+              <div data-testid="score-panel" className="control-panel rounded-sm p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">SCORE QUALITE</span>
+                  <span className="font-mono text-xl font-bold text-white">{currentBeat.info.score.overall}<span className="text-[#8A8A93] text-xs">/100</span></span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {[{k:"density",l:"Densite",c:"#F94144"},{k:"energy",l:"Energie",c:"#F59E0B"},{k:"groove",l:"Groove",c:"#4361EE"},{k:"balance",l:"Balance",c:"#10B981"}].map(({k,l,c}) => (
+                    <div key={k} className="text-center">
+                      <div className="h-1 bg-[#27272A] rounded-full overflow-hidden mb-1">
+                        <div className="h-full rounded-full transition-all" style={{width:`${currentBeat.info.score[k] || 0}%`, backgroundColor: c}} />
+                      </div>
+                      <span className="font-mono text-[7px] text-[#8A8A93]">{l}</span>
+                      <span className="font-mono text-[8px] text-white block">{currentBeat.info.score[k] || 0}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Partial regeneration */}
+            {currentBeat && (
+              <div data-testid="regen-panel" className="control-panel rounded-sm p-3">
+                <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93] block mb-2">REGENERER UNE PARTIE</span>
+                <div className="flex gap-1.5 flex-wrap">
+                  {[
+                    { id: "drums", label: "DRUMS", icon: Drum, c: "#F94144" },
+                    { id: "melody", label: "MELODIE", icon: Piano, c: "#4361EE" },
+                    { id: "bass", label: "808", icon: Waves, c: "#F59E0B" },
+                    { id: "harmony", label: "HARMONIE", icon: Mic, c: "#10B981" },
+                    { id: "fx", label: "FX", icon: Sparkles, c: "#8B5CF6" },
+                  ].map(({ id, label, icon: Icon, c }) => (
+                    <button key={id} data-testid={`regen-${id}`}
+                      onClick={() => handleRegenPart(id)}
+                      disabled={isGenerating || isImproving || !!regenPart}
+                      className={`flex-1 min-w-[60px] h-8 rounded-sm border flex items-center justify-center gap-1 transition-all font-mono text-[8px] uppercase tracking-wider active:scale-[0.98] ${regenPart === id ? "animate-pulse" : ""}`}
+                      style={{
+                        borderColor: `${c}40`,
+                        backgroundColor: regenPart === id ? `${c}20` : `${c}08`,
+                        color: c,
+                      }}>
+                      {regenPart === id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Icon className="w-3 h-3" />}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="control-panel rounded-sm p-3">
               <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93] block mb-1.5">STRUCTURE</span>
               {currentBeat?.structure ? <StructurePreview structure={currentBeat.structure} /> :

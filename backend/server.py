@@ -350,7 +350,6 @@ async def generate_variation(beat_id: str):
     orig = await db.beats.find_one({"id": beat_id}, {"_id": 0})
     if not orig:
         raise HTTPException(404, "Original beat not found")
-    # Generate with new seed
     new_seed = (hash(beat_id) % 100000) + np.random.randint(1, 10000)
     req = BeatGenerateRequest(
         bpm=orig["bpm"], duration=orig["duration"], style=orig["style"],
@@ -359,6 +358,257 @@ async def generate_variation(beat_id: str):
         preset=orig.get("info", {}).get("preset"),
     )
     return await generate_beat(req)
+
+
+class MultiGenResponse(BaseModel):
+    beats: List[BeatResponse]
+    best_id: str
+
+
+@api_router.post("/beats/generate-multi", response_model=MultiGenResponse)
+async def generate_multi(request: BeatGenerateRequest):
+    """Generate 3 beats with different seeds, score them, return best first."""
+    count = 3
+    base_seed = request.seed if request.seed else np.random.randint(0, 100000)
+    results = []
+
+    for i in range(count):
+        req = BeatGenerateRequest(
+            bpm=request.bpm, duration=request.duration, style=request.style,
+            key=request.key, scale=request.scale, seed=int(base_seed + i * 7777),
+            mode=request.mode, preset=request.preset,
+        )
+        beat = await generate_beat(req)
+        results.append(beat)
+
+    # Sort by score (best first)
+    results.sort(key=lambda b: b.info.get('score', {}).get('overall', 0), reverse=True)
+    best_id = results[0].id if results else ""
+    return MultiGenResponse(beats=results, best_id=best_id)
+
+
+@api_router.post("/beats/{beat_id}/improve", response_model=BeatResponse)
+async def improve_beat(beat_id: str):
+    """Use AI to analyze and improve a beat."""
+    orig = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not orig:
+        raise HTTPException(404, "Beat not found")
+
+    info = orig.get("info", {})
+    score = info.get("score", {})
+
+    # Get AI composition with improvement focus
+    api_key = os.environ.get('EMERGENT_LLM_KEY')
+    improved_comp = None
+    if api_key:
+        try:
+            chat = LlmChat(
+                api_key=api_key, session_id=f"improve-{uuid.uuid4()}",
+                system_message="You are an expert trap producer. Return ONLY valid JSON."
+            )
+            chat.with_model("openai", "gpt-4o-mini")
+            weak = []
+            if score.get('groove', 50) < 60:
+                weak.append("more groove variation")
+            if score.get('energy', 50) < 60:
+                weak.append("more dynamic energy between sections")
+            if score.get('density', 50) < 60:
+                weak.append("denser patterns")
+            advice = ", ".join(weak) if weak else "make it catchier and more professional"
+
+            prompt = (
+                f"Improve this {info.get('style','dark trap')} beat in {info.get('key','C minor')}.\n"
+                f"Current score: {score}. Needs: {advice}.\n"
+                f"Return ONLY JSON:\n"
+                f'{{"progression":[4 numbers 0-6],"verse_melody":[16 numbers -1 to 6],'
+                f'"chorus_melody":[16 numbers -1 to 6],"verse_bass":[16 numbers -1 to 3],'
+                f'"chorus_bass":[16 numbers -1 to 3]}}'
+            )
+            resp = await chat.send_message(UserMessage(text=prompt))
+            text = resp.strip()
+            if text.startswith("```"):
+                text = text.split("\n", 1)[1].rsplit("```", 1)[0]
+            if text.startswith("json"):
+                text = text[4:]
+            improved_comp = json.loads(text.strip())
+            logger.info("AI improvement composition generated")
+        except Exception as e:
+            logger.warning(f"AI improve failed: {e}")
+
+    # Regenerate with improved composition + different seed
+    new_seed = (hash(beat_id) % 100000) + np.random.randint(1, 5000)
+
+    # Generate with AI improvements
+    beat_id_new = str(uuid.uuid4())
+    beat_dir = BEATS_DIR / beat_id_new
+    beat_dir.mkdir(parents=True, exist_ok=True)
+
+    style = orig["style"]
+    bpm_val = orig["bpm"]
+    key_val = orig["key"]
+    scale_val = orig["scale"]
+
+    beat_engine.load_user_samples(str(SAMPLES_DIR))
+    master, stems, structure, new_info, midi_data = beat_engine.render_full_beat(
+        bpm_val, orig["duration"], style, key_val, scale_val,
+        seed=new_seed, ai_comp=improved_comp, pro_mode=True
+    )
+    new_info['mode'] = 'pro'
+    new_info['improved_from'] = beat_id
+
+    beat_engine.save_wav(master, str(beat_dir / "master.wav"))
+    stem_names = []
+    for sn, audio in stems.items():
+        beat_engine.save_wav(audio, str(beat_dir / f"{sn}.wav"))
+        stem_names.append(sn)
+    with open(beat_dir / "info.json", "w") as f:
+        json.dump(new_info, f, indent=2)
+    if midi_data:
+        try:
+            with open(str(beat_dir / "composition.mid"), 'wb') as f:
+                midi_data.writeFile(f)
+        except Exception:
+            pass
+    with open(beat_dir / "info.txt", "w") as f:
+        f.write(f"Trap Studio Pro - Improved\nBPM: {bpm_val}\nKey: {key_val} {scale_val}\nStyle: {style}\n")
+
+    waveform = beat_engine.get_waveform(master, 200)
+    now = datetime.now(timezone.utc).isoformat()
+    filename = f"trap_{style}_improved_{bpm_val}bpm_{beat_id_new[:8]}.wav"
+
+    beat_doc = {
+        "id": beat_id_new, "bpm": bpm_val, "duration": orig["duration"],
+        "style": style, "key": key_val, "scale": scale_val,
+        "created_at": now, "waveform_data": waveform, "filename": filename,
+        "structure": [(s, b) for s, b in structure], "stems": stem_names,
+        "info": new_info, "beat_dir": str(beat_dir),
+    }
+    await db.beats.insert_one(beat_doc)
+
+    return BeatResponse(
+        id=beat_doc["id"], bpm=beat_doc["bpm"], duration=beat_doc["duration"],
+        style=beat_doc["style"], key=beat_doc["key"], scale=beat_doc["scale"],
+        created_at=beat_doc["created_at"], waveform_data=beat_doc["waveform_data"],
+        filename=beat_doc["filename"], structure=beat_doc["structure"],
+        stems=beat_doc["stems"], info=beat_doc["info"],
+    )
+
+
+class RegeneratePartRequest(BaseModel):
+    part: str = Field(..., description="Part to regenerate: drums, melody, harmony, bass, fx")
+
+
+@api_router.post("/beats/{beat_id}/regenerate-part", response_model=BeatResponse)
+async def regenerate_part(beat_id: str, request: RegeneratePartRequest):
+    """Regenerate only a specific stem (drums/melody/harmony/bass/fx), keep the rest."""
+    valid_parts = ["drums", "melody", "harmony", "bass", "fx"]
+    if request.part not in valid_parts:
+        raise HTTPException(400, f"Invalid part. Use: {valid_parts}")
+
+    orig = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not orig:
+        raise HTTPException(404, "Beat not found")
+
+    orig_dir = orig.get("beat_dir", str(BEATS_DIR / beat_id))
+
+    # Load original stems from disk
+    import scipy.io.wavfile as wavfile
+    original_stems = {}
+    for stem_name in ["drums", "melody", "harmony", "bass", "fx"]:
+        stem_path = os.path.join(orig_dir, f"{stem_name}.wav")
+        if os.path.exists(stem_path):
+            sr, data = wavfile.read(stem_path)
+            original_stems[stem_name] = data.astype(np.float32) / 32767.0
+        else:
+            original_stems[stem_name] = None
+
+    # Re-render full beat with a new seed to get new stems
+    new_seed = (hash(beat_id) % 100000) + np.random.randint(10000, 50000)
+    beat_engine.load_user_samples(str(SAMPLES_DIR))
+    comp_data = await ai_composition(orig["bpm"], orig["style"], orig["key"], orig["scale"])
+
+    _, new_stems, structure, new_info, midi_data = beat_engine.render_full_beat(
+        orig["bpm"], orig["duration"], orig["style"], orig["key"], orig["scale"],
+        seed=new_seed, ai_comp=comp_data, pro_mode=True
+    )
+
+    # Replace only the requested part, keep the rest from original
+    final_stems = {}
+    for stem_name in ["drums", "melody", "harmony", "bass", "fx"]:
+        if stem_name == request.part:
+            final_stems[stem_name] = new_stems[stem_name]
+        elif original_stems.get(stem_name) is not None:
+            # Match lengths
+            orig_len = len(original_stems[stem_name])
+            new_len = len(new_stems[stem_name])
+            if orig_len == new_len:
+                final_stems[stem_name] = original_stems[stem_name]
+            elif orig_len < new_len:
+                padded = np.zeros(new_len, np.float32)
+                padded[:orig_len] = original_stems[stem_name]
+                final_stems[stem_name] = padded
+            else:
+                final_stems[stem_name] = original_stems[stem_name][:new_len]
+        else:
+            final_stems[stem_name] = new_stems[stem_name]
+
+    # Remix master
+    target_len = len(new_stems[request.part])
+    master = np.zeros(target_len, np.float32)
+    sm = {'drums': .85, 'melody': .7, 'harmony': .5, 'bass': .9, 'fx': .4}
+    for name, audio in final_stems.items():
+        al = min(len(audio), target_len)
+        master[:al] += audio[:al] * sm.get(name, .5)
+    pk = np.max(np.abs(master))
+    if pk > 0:
+        master = master / pk * .92
+
+    # Save new beat
+    beat_id_new = str(uuid.uuid4())
+    beat_dir = BEATS_DIR / beat_id_new
+    beat_dir.mkdir(parents=True, exist_ok=True)
+
+    beat_engine.save_wav(master, str(beat_dir / "master.wav"))
+    stem_names = []
+    for sn, audio in final_stems.items():
+        beat_engine.save_wav(audio, str(beat_dir / f"{sn}.wav"))
+        stem_names.append(sn)
+    with open(beat_dir / "info.json", "w") as f:
+        json.dump(new_info, f, indent=2)
+    if midi_data:
+        try:
+            with open(str(beat_dir / "composition.mid"), 'wb') as f:
+                midi_data.writeFile(f)
+        except Exception:
+            pass
+    with open(beat_dir / "info.txt", "w") as f:
+        f.write(f"Trap Studio Pro - Partial Regen ({request.part})\nBPM: {orig['bpm']}\nKey: {orig['key']} {orig['scale']}\nStyle: {orig['style']}\n")
+
+    waveform = beat_engine.get_waveform(master, 200)
+    now = datetime.now(timezone.utc).isoformat()
+    filename = f"trap_{orig['style']}_regen_{request.part}_{orig['bpm']}bpm_{beat_id_new[:8]}.wav"
+
+    new_info['mode'] = 'pro'
+    new_info['regenerated_part'] = request.part
+    new_info['regenerated_from'] = beat_id
+    new_info['score'] = beat_engine.score_beat(master, final_stems)
+
+    beat_doc = {
+        "id": beat_id_new, "bpm": orig["bpm"], "duration": orig["duration"],
+        "style": orig["style"], "key": orig["key"], "scale": orig["scale"],
+        "created_at": now, "waveform_data": waveform, "filename": filename,
+        "structure": [(s, b) for s, b in structure], "stems": stem_names,
+        "info": new_info, "beat_dir": str(beat_dir),
+    }
+    await db.beats.insert_one(beat_doc)
+
+    return BeatResponse(
+        id=beat_doc["id"], bpm=beat_doc["bpm"], duration=beat_doc["duration"],
+        style=beat_doc["style"], key=beat_doc["key"], scale=beat_doc["scale"],
+        created_at=beat_doc["created_at"], waveform_data=beat_doc["waveform_data"],
+        filename=beat_doc["filename"], structure=beat_doc["structure"],
+        stems=beat_doc["stems"], info=beat_doc["info"],
+    )
 
 
 app.include_router(api_router)

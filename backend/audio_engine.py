@@ -1090,8 +1090,52 @@ class TrapBeatEngine:
             'midi_tracks': ['Kick','Snare','Clap','Hi-Hat','Open Hat','Percussion',
                             '808 Bass','Melody','Counter Melody','Chords'],
         }
+        # Score the beat
+        info['score'] = self.score_beat(master, stems)
         midi_data = self.generate_midi(bpm, all_p)
         return master, stems, structure, info, midi_data
+
+    # ── BEAT SCORING ──
+    def score_beat(self, master, stems):
+        """Score beat quality: density, energy, balance, groove (0-100 each)."""
+        total = max(len(master), 1)
+
+        # Density: how much audio is active
+        active = np.sum(np.abs(master) > .005) / total
+        density = min(100, int(active * 120))
+
+        # Energy: RMS variation across 8 chunks (dynamic range)
+        n_chunks = 8
+        cs = total // n_chunks
+        rms_chunks = []
+        for i in range(n_chunks):
+            chunk = master[i*cs:(i+1)*cs]
+            rms_chunks.append(float(np.sqrt(np.mean(chunk**2))))
+        if rms_chunks and max(rms_chunks) > 0:
+            energy_var = (max(rms_chunks) - min(rms_chunks)) / max(rms_chunks)
+            energy = min(100, int(energy_var * 200))
+        else:
+            energy = 0
+
+        # Balance: how evenly distributed are stem volumes
+        stem_rms = [float(np.sqrt(np.mean(a**2))) for a in stems.values() if np.any(a)]
+        if stem_rms and np.mean(stem_rms) > 0:
+            balance = max(0, min(100, int((1.0 - np.std(stem_rms) / np.mean(stem_rms)) * 100)))
+        else:
+            balance = 50
+
+        # Groove: amplitude variation over fine chunks (musical dynamics)
+        fine_cs = max(1, total // 100)
+        fine_rms = [float(np.sqrt(np.mean(master[i*fine_cs:(i+1)*fine_cs]**2))) for i in range(min(100, total // max(fine_cs, 1)))]
+        if fine_rms and np.mean(fine_rms) > 0:
+            groove = min(100, int(np.std(fine_rms) / np.mean(fine_rms) * 150))
+        else:
+            groove = 0
+
+        overall = int(density * .3 + energy * .25 + balance * .2 + groove * .25)
+
+        return {'density': density, 'energy': energy, 'balance': balance,
+                'groove': groove, 'overall': overall}
 
     def save_wav(self, audio, fp):
         d = np.clip(audio * 32767, -32768, 32767).astype(np.int16)
