@@ -34,6 +34,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 VALID_SAMPLE_TYPES = ['kick', 'snare', 'clap', 'hihat', 'openhat', 'perc', 'bass808', 'fx']
+VALID_STYLES = ['dark_trap', 'melodic_trap', 'aggressive_trap', 'sad_piano_trap', 'drill']
 
 
 class BeatGenerateRequest(BaseModel):
@@ -105,6 +106,9 @@ async def generate_beat(request: BeatGenerateRequest):
     beat_id = str(uuid.uuid4())
     beat_dir = BEATS_DIR / beat_id
     beat_dir.mkdir(parents=True, exist_ok=True)
+
+    if request.style not in VALID_STYLES:
+        raise HTTPException(400, f"Invalid style. Use: {VALID_STYLES}")
 
     logger.info(f"Generating: bpm={request.bpm}, dur={request.duration}s, style={request.style}, "
                 f"key={request.key} {request.scale}")

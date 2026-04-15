@@ -1,56 +1,46 @@
-# Trap Studio - AI Beat Generator
+# Trap Studio Pro v2.0 - AI Beatmaker Engine
 
 ## Problem Statement
-Build a professional trap beat/instrumental generator web app that generates random, professional-quality trap instrumentals with AI assistance, allowing users to customize parameters and download beats as WAV files.
+Professional trap beat generator allowing users to import their own samples and generate complete instrumentals with song structure.
 
 ## Architecture
-- **Frontend**: React + Tailwind CSS + Shadcn UI (dark DAW-inspired theme)
-- **Backend**: FastAPI + MongoDB (Motor async driver)
-- **AI**: OpenAI GPT-4o-mini via emergentintegrations for beat composition
-- **Audio**: numpy + scipy for audio synthesis (kick, snare, hi-hat, 808 bass, melody)
-- **Storage**: WAV files in /tmp/beats/, metadata in MongoDB
+- Frontend: React + Tailwind CSS + Shadcn UI (dark DAW theme)
+- Backend: FastAPI + MongoDB + numpy/scipy audio synthesis
+- Storage: /tmp/samples/ (user samples), /tmp/beats/{id}/ (generated beats)
 
 ## User Personas
-- Music producers seeking quick beat inspiration
-- Content creators needing trap instrumentals
-- Beat makers experimenting with AI-generated patterns
+- Beat producers importing sounds from FL Studio
+- Content creators needing custom trap beats
+- Musicians experimenting with AI-assisted composition
 
 ## Core Requirements
-- AI-assisted trap beat generation with professional quality
-- Customizable BPM (60-200), duration (4-60s), mood (dark/melodic/hard/chill/aggressive)
-- WAV format output
-- Audio preview/playback in browser
-- Download to user's chosen folder via browser dialog
-- Beat history management
+- Import user WAV samples (kick, snare, clap, hihat, openhat, perc, 808, fx)
+- Generate complete trap instrumentals with structure (intro/verse/chorus/outro)
+- 5 styles: dark_trap, melodic_trap, aggressive_trap, sad_piano_trap, drill
+- Export master WAV + individual stems (drums/melody/harmony/bass/fx) + info JSON
+- Professional dark DAW-style UI
 
-## What's Been Implemented (Feb 2026)
-- Full backend with audio synthesis engine (kick, snare, hihat, 808, melody)
-- AI composition via OpenAI GPT-4o-mini
-- Fallback algorithmic composition when AI fails
-- All CRUD endpoints for beats
-- Dark DAW-style UI with Outfit/IBM Plex Sans/JetBrains Mono fonts
-- BPM slider, duration selector, mood grid, generate button
-- Waveform visualization, audio playback, download
-- Beat history with load/delete functionality
-- French UI
+## Implemented (Feb 2026)
+- Sample upload with drag & drop (8 sample types)
+- Complete audio engine with style-specific drum patterns, hi-hat rolls, 808 pitching
+- Auto-generated melody, chords, pad using numpy synthesis
+- Song structure (intro/verse/chorus/outro) adapted to duration
+- Master + 5 stems + info export
+- BPM (60-200), Duration (1-4min), Style, Key, Scale controls
+- Waveform visualization, audio playback, history
 
-## Prioritized Backlog
-### P0
-- All core features implemented ✓
+## Testing Results
+- Backend: 95% pass rate
+- Frontend: 100% pass rate
 
+## Backlog
 ### P1
-- Add stereo audio support
-- Add reverb/delay effects
-- Add volume control slider
+- AI-assisted composition (OpenAI for creative decisions)
+- Volume control per stem
+- Drag & drop sample reordering
 
 ### P2
-- User accounts & saved beats library
-- Beat sharing functionality
-- Export in multiple formats (MP3, FLAC)
-- Custom sample upload/import
-
-## Next Tasks
-- Volume control for playback
-- Audio effects (reverb, delay)
+- MIDI export
+- Custom seed for reproducible generation
+- Real-time preview during generation
 - Batch generation
-- Export format options
