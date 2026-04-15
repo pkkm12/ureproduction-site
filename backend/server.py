@@ -19,9 +19,18 @@ import numpy as np
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# Desktop mode: use file DB if no MONGO_URL or DESKTOP_MODE is set
+DESKTOP_MODE = os.environ.get('DESKTOP_MODE', '').lower() in ('1', 'true', 'yes')
+mongo_url = os.environ.get('MONGO_URL', '')
+
+if DESKTOP_MODE or not mongo_url:
+    from file_db import get_file_db, DATA_DIR
+    db = get_file_db()
+    client = None
+    DESKTOP_MODE = True
+else:
+    client = AsyncIOMotorClient(mongo_url)
+    db = client[os.environ['DB_NAME']]
 
 SAMPLES_DIR = Path("/tmp/samples")
 SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
@@ -612,6 +621,20 @@ async def regenerate_part(beat_id: str, request: RegeneratePartRequest):
 
 
 app.include_router(api_router)
+
+# Desktop mode: serve React build as static files
+STATIC_DIR = ROOT_DIR / "static"
+if DESKTOP_MODE and STATIC_DIR.exists():
+    from starlette.staticfiles import StaticFiles
+    from starlette.responses import FileResponse as StarletteFileResponse
+
+    @app.get("/{full_path:path}")
+    async def serve_frontend(full_path: str):
+        file_path = STATIC_DIR / full_path
+        if file_path.is_file():
+            return StarletteFileResponse(str(file_path))
+        return StarletteFileResponse(str(STATIC_DIR / "index.html"))
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -623,4 +646,5 @@ app.add_middleware(
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    client.close()
+    if client:
+        client.close()
