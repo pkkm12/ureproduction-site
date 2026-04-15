@@ -9,7 +9,11 @@ echo.
 
 :: Install Python deps
 cd /d "%~dp0..\backend"
-pip install -r requirements.txt --quiet 2>nul
+if exist "requirements-desktop.txt" (
+    pip install -r requirements-desktop.txt --quiet 2>nul
+) else (
+    pip install -r requirements.txt --quiet 2>nul
+)
 
 :: Build frontend if needed
 cd /d "%~dp0..\frontend"

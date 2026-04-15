@@ -44,7 +44,11 @@ echo.
 :: Install Python dependencies
 echo [3/5] Installation des dependances Python...
 cd /d "%~dp0..\backend"
-pip install -r requirements.txt --quiet
+if exist "requirements-desktop.txt" (
+    pip install -r requirements-desktop.txt --quiet
+) else (
+    pip install -r requirements.txt --quiet
+)
 if errorlevel 1 (
     echo  ERREUR: Probleme installation Python
     pause

@@ -13,7 +13,6 @@ from typing import List, Optional
 import uuid
 from datetime import datetime, timezone
 from audio_engine import TrapBeatEngine
-from emergentintegrations.llm.chat import LlmChat, UserMessage
 import numpy as np
 
 ROOT_DIR = Path(__file__).parent
@@ -61,34 +60,59 @@ ARTIST_PRESETS = {
 }
 
 
-async def ai_composition(bpm, style, key, scale):
+async def _call_llm(system_msg, user_prompt):
+    """Call LLM with fallback: emergentintegrations → openai SDK."""
+    # Try emergentintegrations first (available on Emergent platform)
     api_key = os.environ.get('EMERGENT_LLM_KEY')
-    if not api_key:
+    if api_key:
+        try:
+            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            chat = LlmChat(api_key=api_key, session_id=f"comp-{uuid.uuid4()}", system_message=system_msg)
+            chat.with_model("openai", "gpt-4o-mini")
+            resp = await chat.send_message(UserMessage(text=user_prompt))
+            return resp.strip()
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.warning(f"Emergent LLM failed: {e}")
+
+    # Fallback: standard OpenAI SDK (desktop mode)
+    oai_key = os.environ.get('OPENAI_API_KEY') or api_key
+    if oai_key:
+        try:
+            import openai
+            client = openai.AsyncOpenAI(api_key=oai_key)
+            resp = await client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "system", "content": system_msg}, {"role": "user", "content": user_prompt}],
+                temperature=0.8, max_tokens=300,
+            )
+            return resp.choices[0].message.content.strip()
+        except Exception as e:
+            logger.warning(f"OpenAI SDK failed: {e}")
+    return None
+
+
+async def ai_composition(bpm, style, key, scale):
+    prompt = (
+        f"Create a {style.replace('_',' ')} trap composition in {key} {scale.replace('_',' ')}.\n"
+        f"BPM: {bpm}. Return ONLY JSON:\n"
+        f'{{"progression":[4 numbers 0-6],"verse_melody":[16 numbers -1 to 6],'
+        f'"chorus_melody":[16 numbers -1 to 6],"verse_bass":[16 numbers -1 to 3],'
+        f'"chorus_bass":[16 numbers -1 to 3]}}\n'
+        f"Numbers are scale degrees (-1=rest). Style: {style.replace('_',' ')}."
+    )
+    text = await _call_llm("You are a trap music producer. Return ONLY valid JSON.", prompt)
+    if not text:
         return None
     try:
-        chat = LlmChat(
-            api_key=api_key,
-            session_id=f"comp-{uuid.uuid4()}",
-            system_message="You are a trap music producer. Return ONLY valid JSON."
-        )
-        chat.with_model("openai", "gpt-4o-mini")
-        prompt = (
-            f"Create a {style.replace('_',' ')} trap composition in {key} {scale.replace('_',' ')}.\n"
-            f"BPM: {bpm}. Return ONLY JSON:\n"
-            f'{{"progression":[4 numbers 0-6],"verse_melody":[16 numbers -1 to 6],'
-            f'"chorus_melody":[16 numbers -1 to 6],"verse_bass":[16 numbers -1 to 3],'
-            f'"chorus_bass":[16 numbers -1 to 3]}}\n'
-            f"Numbers are scale degrees (-1=rest). Style: {style.replace('_',' ')}."
-        )
-        resp = await chat.send_message(UserMessage(text=prompt))
-        text = resp.strip()
         if text.startswith("```"):
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]
         if text.startswith("json"):
             text = text[4:]
         return json.loads(text.strip())
     except Exception as e:
-        logger.warning(f"AI composition failed: {e}")
+        logger.warning(f"AI composition parse failed: {e}")
         return None
 
 
@@ -407,34 +431,27 @@ async def improve_beat(beat_id: str):
     score = info.get("score", {})
 
     # Get AI composition with improvement focus
-    api_key = os.environ.get('EMERGENT_LLM_KEY')
     improved_comp = None
-    if api_key:
-        try:
-            chat = LlmChat(
-                api_key=api_key, session_id=f"improve-{uuid.uuid4()}",
-                system_message="You are an expert trap producer. Return ONLY valid JSON."
-            )
-            chat.with_model("openai", "gpt-4o-mini")
-            weak = []
-            if score.get('groove', 50) < 60:
-                weak.append("more groove variation")
-            if score.get('energy', 50) < 60:
-                weak.append("more dynamic energy between sections")
-            if score.get('density', 50) < 60:
-                weak.append("denser patterns")
-            advice = ", ".join(weak) if weak else "make it catchier and more professional"
+    weak = []
+    if score.get('groove', 50) < 60:
+        weak.append("more groove variation")
+    if score.get('energy', 50) < 60:
+        weak.append("more dynamic energy between sections")
+    if score.get('density', 50) < 60:
+        weak.append("denser patterns")
+    advice = ", ".join(weak) if weak else "make it catchier and more professional"
 
-            prompt = (
-                f"Improve this {info.get('style','dark trap')} beat in {info.get('key','C minor')}.\n"
-                f"Current score: {score}. Needs: {advice}.\n"
-                f"Return ONLY JSON:\n"
-                f'{{"progression":[4 numbers 0-6],"verse_melody":[16 numbers -1 to 6],'
-                f'"chorus_melody":[16 numbers -1 to 6],"verse_bass":[16 numbers -1 to 3],'
-                f'"chorus_bass":[16 numbers -1 to 3]}}'
-            )
-            resp = await chat.send_message(UserMessage(text=prompt))
-            text = resp.strip()
+    prompt = (
+        f"Improve this {info.get('style','dark trap')} beat in {info.get('key','C minor')}.\n"
+        f"Current score: {score}. Needs: {advice}.\n"
+        f"Return ONLY JSON:\n"
+        f'{{"progression":[4 numbers 0-6],"verse_melody":[16 numbers -1 to 6],'
+        f'"chorus_melody":[16 numbers -1 to 6],"verse_bass":[16 numbers -1 to 3],'
+        f'"chorus_bass":[16 numbers -1 to 3]}}'
+    )
+    text = await _call_llm("You are an expert trap producer. Return ONLY valid JSON.", prompt)
+    if text:
+        try:
             if text.startswith("```"):
                 text = text.split("\n", 1)[1].rsplit("```", 1)[0]
             if text.startswith("json"):
@@ -442,7 +459,7 @@ async def improve_beat(beat_id: str):
             improved_comp = json.loads(text.strip())
             logger.info("AI improvement composition generated")
         except Exception as e:
-            logger.warning(f"AI improve failed: {e}")
+            logger.warning(f"AI improve parse failed: {e}")
 
     # Regenerate with improved composition + different seed
     new_seed = (hash(beat_id) % 100000) + np.random.randint(1, 5000)

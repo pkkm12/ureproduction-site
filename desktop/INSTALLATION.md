@@ -33,13 +33,14 @@ cd trap-studio-pro
 - Dezippe-le sur ton Bureau
 - Ouvre le dossier
 
-### Etape 2 : (Optionnel) Ajoute ta cle IA
+### Etape 2 : (Optionnel) Ajoute ta cle OpenAI
 
 Pour les compositions IA (melodies generees par intelligence artificielle) :
-1. Ouvre le fichier `backend/.env` avec le Bloc-notes
-2. Ajoute cette ligne :
+1. Va sur **https://platform.openai.com/api-keys** et cree une cle API
+2. Ouvre le fichier `backend/.env` avec le Bloc-notes
+3. Ajoute cette ligne :
 ```
-EMERGENT_LLM_KEY=ta_cle_ici
+OPENAI_API_KEY=sk-ta_cle_openai_ici
 ```
 > Sans cette cle, l'app fonctionne quand meme mais utilise des compositions aleatoires au lieu de l'IA.
 
@@ -98,9 +99,9 @@ Apres le build :
 - Verifie que ca s'installe sans erreur
 
 ### "Les compositions IA ne fonctionnent pas"
-- C'est normal si tu n'as pas de cle EMERGENT_LLM_KEY
+- C'est normal si tu n'as pas de cle OPENAI_API_KEY
 - L'app utilise des compositions aleatoires a la place
-- Pour l'IA : ajoute ta cle dans `backend/.env`
+- Pour l'IA : ajoute ta cle dans `backend/.env` (voir Etape 2)
 
 ### "Ou sont mes donnees ?"
 - Tes beats sont sauvegardes dans : `C:\Users\TON_NOM\.trapstudiopro\`
