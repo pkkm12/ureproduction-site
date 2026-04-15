@@ -1,0 +1,79 @@
+{
+  "theme": "dark",
+  "archetype": "Archetype 2: The Performance Pro (Tactical/DAW Audio Interface)",
+  "colors": {
+    "background": "#09090B",
+    "surface": "#121214",
+    "surface_hover": "#1D1D21",
+    "surface_active": "#27272A",
+    "primary": "#F94144",
+    "primary_hover": "#FF5A5D",
+    "secondary": "#4361EE",
+    "text_main": "#FFFFFF",
+    "text_muted": "#8A8A93",
+    "border": "#27272A",
+    "accent_success": "#10B981"
+  },
+  "typography": {
+    "fonts": {
+      "headings": "Outfit, sans-serif",
+      "body": "IBM Plex Sans, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "hierarchy": {
+      "h1": "text-4xl tracking-tighter font-black uppercase",
+      "h2": "text-2xl tracking-tight font-bold",
+      "h3": "text-lg font-bold tracking-wide uppercase",
+      "body": "text-base font-normal",
+      "labels": "text-xs tracking-[0.2em] uppercase font-mono text-muted",
+      "data": "text-3xl font-mono font-medium tracking-tight"
+    }
+  },
+  "layout_and_spacing": {
+    "strategy": "MODE B: The 'Control Room' Grid",
+    "container": "w-full max-w-7xl mx-auto px-4 md:px-8 py-8",
+    "grid": "grid-cols-1 lg:grid-cols-12 gap-6",
+    "spacing_scale": "Dense and deliberate. Use p-6 for main panels, p-4 for sub-panels. Strict alignment to mimic hardware."
+  },
+  "surface_strategies": {
+    "panels": "Retro-Futurism/Terminal Hardware look. bg-[#121214] with border border-[#27272A] and rounded-sm (max 4px radius) for a sharp, tactical feel.",
+    "textures": "Use CSS radial gradients to create subtle glowing spots behind key areas (like the waveform player), but keep surfaces mostly flat and matte.",
+    "glassmorphism": "Avoid glassmorphism. Use solid, opaque surfaces to maintain the serious, elite audio software vibe."
+  },
+  "components": {
+    "buttons": "Primary CTA (Generate Beat): Massive, bg-primary hover:bg-primary_hover, text-white, uppercase mono font, sharp edges. Secondary: bg-surface border-border hover:bg-surface_hover.",
+    "sliders": "Shadcn slider, customized with a primary color track, tactical square thumb (rounded-sm).",
+    "inputs": "Shadcn inputs/selects with bg-[#09090B], text-white font-mono, border-[#27272A] focus:border-primary.",
+    "waveform_player": "Visual focal point. High-contrast display area (bg-[#09090B]) with electric crimson or pure white waveform bars. Use wavesurfer.js if possible, or CSS simulated bars.",
+    "mood_selector": "Grid of small bento cards or segmented control. When selected: border-primary text-white bg-surface_hover.",
+    "history_list": "Dense table or list layout, mono font for times and BPMs, hover states on rows."
+  },
+  "motion_and_interactions": {
+    "hover": "Snappy, hardware-like interactions. Minimal delay (transition-colors duration-150).",
+    "active": "Tactile click feel (active:scale-[0.98]).",
+    "generation_state": "Include an ASCII or monospace loading state (e.g., 'GENERATING [||||||||  ] 80%') or a pulsing border to indicate the 'AI beatmaker' is working."
+  },
+  "icons_and_assets": {
+    "library": "lucide-react",
+    "style": "Minimalist, unstyled, stroke-width 1.5. Use icons for play/pause, download, folder, settings."
+  },
+  "media": {
+    "image_urls": [
+      {
+        "url": "https://images.unsplash.com/photo-1655931546508-9f948f52e079?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA4Mzl8MHwxfHNlYXJjaHwyfHxtdXNpYyUyMHByb2R1Y2VyJTIwZGFyayUyMHN0dWRpb3xlbnwwfHx8fDE3NzYyNzcwOTR8MA&ixlib=rb-4.1.0&q=85",
+        "category": "hero_background_texture",
+        "description": "Close up of a black audio mixer. Use as a heavily darkened (opacity-10 or 20) background accent behind the main app wrapper to give it a studio atmosphere."
+      }
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Import Google Fonts: 'Outfit', 'IBM Plex Sans', and 'JetBrains Mono'. Add them to Tailwind config.",
+    "Build the UI to resemble a high-end Digital Audio Workstation (DAW) like Ableton or FL Studio.",
+    "Structure the layout with a sidebar or top header for global controls, and a main split view: Left side for Generation Controls (BPM, Mood, Duration, Generate Button), Right side for the Audio Waveform Player and History.",
+    "Use Shadcn components but heavily customize them to remove the generic 'Vercel' look: use sharp corners (rounded-sm), flat dark backgrounds, and 1px borders.",
+    "The 'Generate Beat' button should be the most prominent element, using the primary red color.",
+    "Ensure all interactive elements have data-testid attributes (e.g., data-testid='generate-button', data-testid='bpm-slider').",
+    "Mock the audio generation process with a timeout, and display a technical-looking progress indicator.",
+    "For the folder selection, mock a dialog that lets the user type or select a destination path before triggering a mock download."
+  ]
+}
