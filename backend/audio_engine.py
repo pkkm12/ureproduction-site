@@ -48,13 +48,22 @@ SNARE_VEL  = [0,0,0,0,.95,0,0,0, 0,0,0,0,.95,0,0,0]
 SNARE_GHOST= [0,0,0,0,.95,0,0,0, 0,0,0,.35,1.,0,0,0]  # ghost on 11
 SNARE_ROLL = [0,0,0,0,1.,0,0,0, 0,0,.5,.55,1.,0,.6,.7] # fill
 
-# Hi-hat velocity maps (positive=hit, negative=roll)
-# Rolls: value encodes (roll_type * sign), abs = velocity
-# -v = triplet roll, we'll handle roll types in placement
-HH_VERSE = [.9,.35,.65,.35, .85,.4,-.7,-.65, .9,.35,.65,.35, .85,.4,-.7,-.75]
-HH_CHORUS= [1.,.45,.75,.45, .95,.5,-.9,-.85, 1.,.45,.75,.45, .95,.5,-.9,-.95]
-HH_INTRO = [.4, 0, .3, 0,  .4, 0, .3, 0,   .4, 0, .3, 0,  .4, 0, .3, 0]
-HH_BUILD = [.6,.2,.5,.2, .6,.25,.5,.25, .7,.3,.6,.3, .8,.35,-.6,-.7]
+# Hi-hat velocity maps: 4 BAR PHRASE (each bar different)
+# positive=hit at velocity, negative=roll at velocity
+HH_V1 = [.92,.30,.65,.30, .85,.35,-.70,-.65, .90,.30,.65,.30, .85,.35,-.70,-.75]
+HH_V2 = [.85,.35,.70,.28, .90,.40,-.65,-.70, .85,.35,.70,.28, .90,.40,-.72,-.80]
+HH_V3 = [.90,.40,.72,.35, .92,.45,-.80,-.75, .90,.40,.72,.35, .92,.45,-.85,-.90]
+HH_V4 = [.85,.35,.65,.40, .90,.50,-.85,-.80, .95,.50,.80,.50, -.90,-.92,-.95,-1.]
+HH_VERSE_PHRASE = [HH_V1, HH_V2, HH_V3, HH_V4]
+
+HH_C1 = [1.,.42,.78,.42, .95,.50,-.90,-.85, 1.,.42,.78,.42, .95,.50,-.90,-.95]
+HH_C2 = [.95,.48,.80,.40, 1.,.55,-.88,-.92, .95,.48,.80,.40, 1.,.55,-.92,-.98]
+HH_C3 = [1.,.50,.82,.45, .98,.58,-.92,-.88, 1.,.50,.82,.45, .98,.58,-.95,-1.]
+HH_C4 = [.95,.45,.75,.50, 1.,.60,-.95,-.92, 1.,.60,.88,.60, -1.,-1.,-1.,-1.]
+HH_CHORUS_PHRASE = [HH_C1, HH_C2, HH_C3, HH_C4]
+
+HH_INTRO = [.40, 0, .30, 0, .40, 0, .30, 0, .40, 0, .30, 0, .40, 0, .30, 0]
+HH_BUILD = [.60,.20,.50,.20, .65,.25,.50,.25, .70,.30,.60,.30, .80,.35,-.60,-.70]
 
 # Open hat: 7 and 15
 OH_STD = [0,0,0,0, 0,0,0,.75, 0,0,0,0, 0,0,0,.75]
@@ -258,49 +267,66 @@ class TrapBeatEngine:
             if element in ['counter','arp'] and progress > .3: return False
         return val
 
-    # ── HUMANIZED PLACEMENT ──
-    def _place_human(self, samp, pat, sd, tot, humanize_ms=0):
-        """Place sample with velocity from pattern and optional timing humanization."""
+    # ── HUMANIZED PLACEMENT WITH SWING ──
+    def _place_human(self, samp, pat, sd, tot, humanize_ms=0, swing=0.12):
+        """Place sample with velocity, timing humanization, and swing groove.
+        swing: 0.0-0.3, delays odd-numbered 1/16th steps for groove feel."""
         a = np.zeros(tot, np.float32)
         for s in range(len(pat)):
             v = pat[s]
             if v <= 0: continue
             pos = int(s * sd * self.sr)
+            # Swing: consistently delay off-beat steps
+            if swing > 0 and s % 2 == 1:
+                pos += int(swing * sd * self.sr)
+            # Humanize: small random timing offset
             if humanize_ms > 0:
                 offset = int(np.random.uniform(-humanize_ms, humanize_ms) * self.sr / 1000)
                 pos = max(0, pos + offset)
             if pos >= tot: break
-            buf = samp * v
+            # Velocity micro-variation: ±5% for human feel
+            vel_var = 1.0 + np.random.uniform(-.05, .05)
+            buf = samp * v * vel_var
             end = min(pos + len(buf), tot)
             a[pos:end] += buf[:end - pos]
         return a
 
-    # ── HI-HAT WITH VARIED ROLLS ──
-    def _place_hh_pro(self, samp, pat, sd, tot):
-        """Place hi-hat: positive=hit at velocity, negative=roll at velocity."""
+    # ── HI-HAT WITH VARIED ROLLS + SWING ──
+    def _place_hh_pro(self, samp, pat, sd, tot, swing=0.12):
+        """Place hi-hat with swing, varied roll types, and velocity micro-variation."""
         a = np.zeros(tot, np.float32)
         for s in range(len(pat)):
             v = pat[s]
             if v == 0: continue
             base_pos = int(s * sd * self.sr)
-            # Humanize hihats: +/- 3ms
+            # Swing on off-beats
+            if swing > 0 and s % 2 == 1:
+                base_pos += int(swing * sd * self.sr)
+            # Humanize: +/- 3ms
             offset = int(np.random.uniform(-3, 3) * self.sr / 1000)
             pos = max(0, base_pos + offset)
             if pos >= tot: break
+            # Velocity micro-variation
+            vel_var = 1.0 + np.random.uniform(-.06, .06)
 
             if v > 0:
-                buf = samp * v
+                buf = samp * v * vel_var
                 end = min(pos + len(buf), tot)
                 a[pos:end] += buf[:end - pos]
             else:
-                # Roll: pick random roll type (2, 3, or 4 hits)
+                # Roll: pick roll type based on velocity intensity
                 rv = abs(v)
-                roll_count = np.random.choice([2, 3, 4], p=[.2, .5, .3])
+                if rv > .9:
+                    roll_count = 4   # fast roll for high intensity
+                elif rv > .7:
+                    roll_count = 3   # triplet
+                else:
+                    roll_count = 2   # double
                 rd = sd / roll_count
                 for r in range(roll_count):
                     rp = pos + int(r * rd * self.sr)
-                    # Crescendo velocity through the roll
-                    vv = rv * (.4 + .6 * (r / max(roll_count - 1, 1)))
+                    # Crescendo through the roll
+                    vv = rv * (.35 + .65 * (r / max(roll_count - 1, 1))) * vel_var
                     buf = samp * vv
                     end = min(rp + len(buf), tot)
                     if rp < tot:
@@ -401,7 +427,7 @@ class TrapBeatEngine:
                     p[off + s] = float(pat[s]) * vel
         return p
 
-    # ── SNARE PATTERN ──
+    # ── SNARE PATTERN (with pre-chorus build) ──
     def _snare_p(self, style, sec, bars):
         total = bars * 16
         p = np.zeros(total, np.float32)
@@ -411,26 +437,37 @@ class TrapBeatEngine:
                 continue
 
             if sec == 'verse':
-                pat = SNARE_GHOST if bar % 2 == 1 else SNARE_VEL
-                for s in range(16):
-                    p[off + s] = pat[s] * .9
+                # Standard snare on 4,12 + ghost on 11 every other bar
+                p[off + 4] = .88 + np.random.uniform(-.03, .03)
+                p[off + 12] = .90 + np.random.uniform(-.03, .03)
+                if bar % 2 == 1:
+                    p[off + 11] = .32 + np.random.uniform(-.05, .05)
+                # Pre-chorus build: last 2 bars of verse get snare rolls
+                if bar >= bars - 2:
+                    intensity = .4 + .3 * ((bar - (bars - 2)) / 2)
+                    p[off + 10] = intensity * .5
+                    p[off + 11] = intensity * .6
+                    if bar == bars - 1:
+                        p[off + 13] = intensity * .5
+                        p[off + 14] = intensity * .6
+                        p[off + 15] = intensity * .7
             elif sec == 'chorus':
-                # Ghost every bar + roll at phrase end
+                # Full snare + ghost every bar + varied velocity
+                p[off + 4] = .98 + np.random.uniform(-.02, .02)
+                p[off + 12] = 1.0
+                p[off + 11] = .38 + np.random.uniform(-.05, .05)
+                # Roll at phrase end
                 if (bar + 1) % 4 == 0:
-                    pat = SNARE_ROLL
-                else:
-                    pat = SNARE_GHOST
-                for s in range(16):
-                    p[off + s] = pat[s] * 1.0
+                    p[off + 13] = .50
+                    p[off + 14] = .62
+                    p[off + 15] = .75
             elif sec == 'intro':
-                pat = SNARE_STD
-                for s in range(16):
-                    p[off + s] = pat[s] * .5
+                p[off + 4] = .48
+                p[off + 12] = .48
             elif sec == 'outro':
-                pat = SNARE_STD
-                fade = 1.0 - (bar / max(bars, 1)) * .5
-                for s in range(16):
-                    p[off + s] = pat[s] * fade
+                fade = max(.3, 1.0 - bar / max(bars, 1) * .7)
+                p[off + 4] = .60 * fade
+                p[off + 12] = .60 * fade
         return p
 
     # ── CLAP PATTERN ──
@@ -446,7 +483,7 @@ class TrapBeatEngine:
             p[off + 12] = vel
         return p
 
-    # ── HI-HAT PATTERN ──
+    # ── HI-HAT PATTERN (4-bar phrase cycling) ──
     def _hh_p(self, style, sec, bars):
         total = bars * 16
         p = np.zeros(total, np.float32)
@@ -456,23 +493,21 @@ class TrapBeatEngine:
                 continue
 
             if sec == 'intro':
-                # Build up: start sparse, get denser
                 if bar < 2:
                     pat = HH_INTRO
                 else:
                     pat = HH_BUILD
             elif sec == 'chorus':
-                pat = HH_CHORUS
+                pat = HH_CHORUS_PHRASE[bar % 4]
             elif sec == 'outro':
-                pat = HH_VERSE
-                # Thin out progressively
+                pat = HH_VERSE_PHRASE[bar % 4]
                 fade = 1.0 - (bar / max(bars, 1)) * .6
                 for s in range(16):
                     val = pat[s] * fade
                     p[off + s] = val if abs(val) > .15 else 0
                 continue
             else:
-                pat = HH_VERSE
+                pat = HH_VERSE_PHRASE[bar % 4]
 
             for s in range(16):
                 p[off + s] = pat[s]
@@ -585,7 +620,7 @@ class TrapBeatEngine:
         if not sn: return ns
         ivs = SCALES.get(sc, SCALES['minor'])
 
-        # Build 2-bar phrase (32 steps)
+        # Build 2-bar phrase (32 steps) — CALL & RESPONSE
         if ai_mel is not None:
             phrase = []
             for deg in ai_mel:
@@ -593,58 +628,82 @@ class TrapBeatEngine:
                     phrase.append(mr + ivs[deg % len(ivs)])
                 else:
                     phrase.append(0)
-            while len(phrase) < 16: phrase.append(0)
+            while len(phrase) < 32: phrase.append(0)
         else:
             mid = len(sn) // 2
-            # Create a musical 4-note motif: stepwise ascending then descending
-            motif = [sn[mid], sn[min(mid+1,len(sn)-1)],
-                     sn[min(mid+2,len(sn)-1)], sn[min(mid+1,len(sn)-1)]]
+            # CALL phrase (bar 1): ascending motif
+            call_notes = [sn[mid], sn[min(mid+1,len(sn)-1)],
+                          sn[min(mid+2,len(sn)-1)], sn[min(mid+1,len(sn)-1)],
+                          sn[min(mid+3,len(sn)-1)]]
+            # RESPONSE phrase (bar 2): descending, resolves to root area
+            resp_notes = [sn[min(mid+2,len(sn)-1)], sn[min(mid+1,len(sn)-1)],
+                          sn[mid], sn[max(mid-1,0)], sn[mid]]
 
-            # Verse rhythm: sparser, more breathing
-            verse_rhythm = [1,0,0,0, 1,0,1,0, 0,0,1,0, 1,0,0,0]
-            # Chorus rhythm: denser, more active
-            chorus_rhythm= [1,0,1,0, 1,0,1,0, 1,0,1,0, 1,0,1,0]
+            # Verse rhythm: breathing, space
+            verse_call  = [1,0,0,0, 1,0,1,0, 0,0,1,0, 0,0,0,0]
+            verse_resp  = [0,0,1,0, 0,0,1,0, 1,0,0,0, 1,0,0,0]
+            # Chorus rhythm: denser, more energy
+            chorus_call = [1,0,1,0, 1,0,1,0, 0,0,1,0, 1,0,0,0]
+            chorus_resp = [1,0,1,0, 0,0,1,0, 1,0,1,0, 1,0,0,0]
 
-            rhythm = chorus_rhythm if sec == 'chorus' else verse_rhythm
-            phrase = [0] * 16
+            if sec == 'chorus':
+                r1, r2 = chorus_call, chorus_resp
+            else:
+                r1, r2 = verse_call, verse_resp
+
+            phrase = [0] * 32
             ni = 0
             for s in range(16):
-                if rhythm[s]:
-                    phrase[s] = motif[ni % len(motif)]
+                if r1[s]:
+                    phrase[s] = call_notes[ni % len(call_notes)]
+                    ni += 1
+            ni = 0
+            for s in range(16):
+                if r2[s]:
+                    phrase[16 + s] = resp_notes[ni % len(resp_notes)]
                     ni += 1
 
-        # Tile across bars with arrangement and variation
+        # Tile 2-bar phrase across bars with variation
         for bar in range(bars):
             off = bar * 16
             if not self._should_play('melody', sec, bar, bars):
                 continue
 
             if sec == 'intro':
-                # Only play on beat 1 positions for sparse intro melody
                 for s in range(16):
-                    if s % 8 == 0 and phrase[s % len(phrase)] > 0:
-                        ns[off + s] = phrase[s % len(phrase)]
+                    if s % 8 == 0:
+                        src = (bar % 2) * 16 + s
+                        if phrase[src % len(phrase)] > 0:
+                            ns[off + s] = phrase[src % len(phrase)]
                 continue
 
             if sec == 'outro':
-                # Fade: fewer notes as bars progress
                 keep_prob = max(.2, 1.0 - bar / max(bars, 1))
                 for s in range(16):
-                    note = phrase[s % len(phrase)]
+                    src = (bar % 2) * 16 + s
+                    note = phrase[src % len(phrase)]
                     if note > 0 and (s % 4 == 0 or np.random.random() < keep_prob):
                         ns[off + s] = note
                 continue
 
-            # Verse / Chorus: full phrase
+            # Verse / Chorus: 2-bar call-response phrase
             for s in range(16):
-                ns[off + s] = phrase[s % len(phrase)]
+                src = (bar % 2) * 16 + s
+                ns[off + s] = phrase[src % len(phrase)]
 
-            # Variation every 4 bars: shift motif up by 1 scale degree
+            # Variation every 4 bars: shift up 1 scale degree
             if bar % 4 >= 2 and ai_mel is None:
                 for s in range(16):
                     if ns[off + s] > 0 and ns[off + s] in sn:
                         idx = sn.index(ns[off + s])
                         ns[off + s] = sn[min(idx + 1, len(sn) - 1)]
+
+            # Every 8 bars: shift down 1 for contrast
+            if bar % 8 >= 6 and ai_mel is None:
+                for s in range(16):
+                    if ns[off + s] > 0 and ns[off + s] in sn:
+                        idx = sn.index(ns[off + s])
+                        ns[off + s] = sn[max(idx - 1, 0)]
 
         return ns
 
