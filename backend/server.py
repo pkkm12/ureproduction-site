@@ -128,6 +128,7 @@ class BeatGenerateRequest(BaseModel):
     preset: Optional[str] = None
     mood: Optional[str] = None  # dark, sad, aggressive, melodic, drill
     impact: bool = False  # impact mode: stronger drops, more silence, more contrast
+    signature: bool = False  # signature mode: stronger hooks, grace notes, controlled breaks
 
 
 class BeatResponse(BaseModel):
@@ -395,7 +396,8 @@ async def generate_beat(request: BeatGenerateRequest):
     master, stems, structure, info, midi_data = beat_engine.render_full_beat(
         bpm, request.duration, style, key, scale,
         seed=request.seed, ai_comp=comp_data, pro_mode=is_pro,
-        mood=request.mood, impact_mode=request.impact
+        mood=request.mood, impact_mode=request.impact,
+        signature_mode=request.signature
     )
 
     if request.preset:
@@ -630,7 +632,8 @@ async def generate_multi(request: BeatGenerateRequest):
         req = BeatGenerateRequest(
             bpm=request.bpm, duration=request.duration, style=request.style,
             key=request.key, scale=request.scale, seed=int(base_seed + i * 7777),
-            mode=request.mode, preset=request.preset,
+            mode=request.mode, preset=request.preset, mood=request.mood,
+            impact=request.impact, signature=request.signature,
         )
         beat = await generate_beat(req)
         results.append(beat)
@@ -662,7 +665,7 @@ async def quality_max(request: BeatGenerateRequest):
             bpm=request.bpm, duration=min(request.duration, 120),
             style=request.style, key=request.key, scale=request.scale,
             seed=int(base_seed + i * 5555), mode="pro", preset=request.preset,
-            mood=request.mood,
+            mood=request.mood, impact=request.impact, signature=request.signature,
         )
         beat = await generate_beat(req)
         candidates.append(beat)
@@ -748,7 +751,7 @@ async def beatmaker_humain(request: BeatGenerateRequest):
             bpm=request.bpm, duration=min(request.duration, 120),
             style=request.style, key=request.key, scale=request.scale,
             seed=int(base_seed + i * 7777), mode="pro", preset=request.preset,
-            mood=request.mood,
+            mood=request.mood, impact=request.impact, signature=request.signature,
         )
         beat = await generate_beat(req)
         candidates.append(beat)

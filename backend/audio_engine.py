@@ -728,7 +728,7 @@ class TrapBeatEngine:
             return [sn[min(sn.index(n) + 2, len(sn) - 1)] if n in sn else n for n in sig]
         return sig
 
-    def _melody_notes(self, root, sc, mood_cfg, mood_name, sec, bars, ai_mel=None, signature=None):
+    def _melody_notes(self, root, sc, mood_cfg, mood_name, sec, bars, ai_mel=None, signature=None, signature_mode=False):
         total = bars * 16
         ns = np.zeros(total, np.int32)
         oct = mood_cfg['oct']
@@ -775,20 +775,35 @@ class TrapBeatEngine:
                 if step < 32 and i < len(sig):
                     phrase[step] = sig[i % len(sig)]
 
-            # Add passing tones and anticipations (not "scolaire")
+            # Signature mode: reinforce hook — echo core 3 notes at phrase end
+            if signature_mode and len(sig) >= 3:
+                hook_core = sig[:3]
+                for j, note in enumerate(hook_core):
+                    pos = 16 + j * 2
+                    if pos < 32:
+                        phrase[pos] = note
+
+            # Add passing tones (subtle, not excessive)
             for i in range(1, 31):
                 if phrase[i] == 0 and phrase[i - 1] > 0 and phrase[i + 1] > 0:
-                    # Passing tone between two notes
-                    if np.random.random() < .35:
+                    if np.random.random() < .30:
                         prev_idx = sn.index(phrase[i - 1]) if phrase[i - 1] in sn else len(sn) // 2
                         next_idx = sn.index(phrase[i + 1]) if phrase[i + 1] in sn else prev_idx
                         mid_idx = (prev_idx + next_idx) // 2
                         phrase[i] = sn[max(0, min(mid_idx, len(sn) - 1))]
             # Anticipation: shift some notes 1 step earlier
             for i in range(31, 1, -1):
-                if phrase[i] > 0 and phrase[i - 1] == 0 and np.random.random() < .2:
+                if phrase[i] > 0 and phrase[i - 1] == 0 and np.random.random() < .18:
                     phrase[i - 1] = phrase[i]
                     phrase[i] = 0
+
+            # Signature mode: grace notes (quick neighbor before main notes)
+            if signature_mode:
+                for i in range(1, 32):
+                    if phrase[i] > 0 and phrase[i - 1] == 0 and np.random.random() < .18:
+                        idx = sn.index(phrase[i]) if phrase[i] in sn else len(sn) // 2
+                        grace_idx = idx - 1 if idx > 0 else idx + 1
+                        phrase[i - 1] = sn[max(0, min(grace_idx, len(sn) - 1))]
 
         # Tile across bars with DEEP variations per section
         for bar in range(bars):
@@ -850,8 +865,23 @@ class TrapBeatEngine:
                 if sec in ('chorus', 'drop'):
                     for s in range(16):
                         if ns[off + s] == 0 and s % 2 == 0 and np.random.random() < mel_density * .5:
-                            # Add ornament from signature
                             ns[off + s] = signature[np.random.randint(0, len(signature))] if signature else 0
+
+                # CONTROLLED BREAK: 1 bar per 8 — musical surprise
+                if signature_mode and bar % 8 == 5 and sec in ('verse', 'chorus'):
+                    break_type = np.random.choice(['silence', 'sparse', 'hook'])
+                    if break_type == 'silence':
+                        for s in range(16):
+                            ns[off + s] = 0
+                    elif break_type == 'sparse':
+                        for s in range(16):
+                            if s % 4 != 0:
+                                ns[off + s] = 0
+                    elif break_type == 'hook' and len(signature) >= 3:
+                        for s in range(16):
+                            ns[off + s] = 0
+                        for j in range(min(3, len(signature))):
+                            ns[off + j * 4] = signature[j]
 
                 # Last bar of section: tension note (leading tone)
                 if bar == bars - 1 and sec in ('verse', 'chorus'):
@@ -1131,7 +1161,8 @@ class TrapBeatEngine:
 
     # ── FULL RENDER ──
     def render_full_beat(self, bpm, dur_sec, style, key_name, scale_name,
-                         seed=None, ai_comp=None, pro_mode=False, mood=None, impact_mode=False):
+                         seed=None, ai_comp=None, pro_mode=False, mood=None,
+                         impact_mode=False, signature_mode=False):
         if seed is not None: np.random.seed(seed)
         else: np.random.seed()
 
@@ -1183,7 +1214,7 @@ class TrapBeatEngine:
             oh_pat = self._oh_p(mood_cfg, sec_type, bars)
             perc_pat = self._perc_p(mood_cfg, sec_type, bars)
             bass_n = self._bass_notes(root, scale_name, mood_cfg, mood, sec_type, bars, kick_pat, ai_bas)
-            mel_n, signature = self._melody_notes(root, scale_name, mood_cfg, mood, sec_type, bars, ai_mel, signature)
+            mel_n, signature = self._melody_notes(root, scale_name, mood_cfg, mood, sec_type, bars, ai_mel, signature, signature_mode)
             ctr_n = self._counter_notes(root, scale_name, mood_cfg, mood, sec_type, bars)
             chord_n = self._chord_notes(root, scale_name, mood_cfg, sec_type, bars, ai_prog)
 
@@ -1285,6 +1316,7 @@ class TrapBeatEngine:
             'loaded_samples': loaded,
             'has_signature': signature is not None and len(signature) > 0,
             'impact_mode': impact_mode,
+            'signature_mode': signature_mode,
             'midi_tracks': ['Kick','Snare','Clap','Hi-Hat','Open Hat','Percussion',
                             '808 Bass','Melody','Counter Melody','Chords'],
         }

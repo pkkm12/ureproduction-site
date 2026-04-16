@@ -153,6 +153,7 @@ export default function BeatGenerator() {
   const [mood, setMood] = useState("auto");
   const [proMode, setProMode] = useState(false);
   const [impactMode, setImpactMode] = useState(false);
+  const [signatureMode, setSignatureMode] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(null);
   const [beats, setBeats] = useState([]);
@@ -252,6 +253,7 @@ export default function BeatGenerator() {
       if (preset && preset !== "none") body.preset = preset;
       if (mood && mood !== "auto") body.mood = mood;
       if (impactMode) body.impact = true;
+      if (signatureMode) body.signature = true;
       const r = await axios.post(`${API}/beats/generate`, body, { timeout: 120000 });
       setCurrentBeat(r.data);
       const score = r.data.info?.score?.overall || 0;
@@ -270,6 +272,7 @@ export default function BeatGenerator() {
       if (preset && preset !== "none") body.preset = preset;
       if (mood && mood !== "auto") body.mood = mood;
       if (impactMode) body.impact = true;
+      if (signatureMode) body.signature = true;
       const r = await axios.post(`${API}/beats/generate-multi`, body, { timeout: 300000 });
       setMultiBeats(r.data.beats);
       setBestId(r.data.best_id);
@@ -305,6 +308,7 @@ export default function BeatGenerator() {
       if (preset && preset !== "none") body.preset = preset;
       if (mood && mood !== "auto") body.mood = mood;
       if (impactMode) body.impact = true;
+      if (signatureMode) body.signature = true;
       const r = await axios.post(`${API}/beats/quality-max`, body, { timeout: 600000 });
       setCurrentBeat(r.data.beat);
       setQualityWorkflow(r.data.workflow);
@@ -324,6 +328,7 @@ export default function BeatGenerator() {
       if (preset && preset !== "none") body.preset = preset;
       if (mood && mood !== "auto") body.mood = mood;
       if (impactMode) body.impact = true;
+      if (signatureMode) body.signature = true;
       const r = await axios.post(`${API}/beats/beatmaker-humain`, body, { timeout: 600000 });
       setCurrentBeat(r.data.beat);
       setQualityWorkflow(r.data.workflow);
@@ -423,6 +428,10 @@ export default function BeatGenerator() {
             <button data-testid="impact-mode-toggle" onClick={() => setImpactMode(!impactMode)}
               className={`h-7 px-3 rounded-sm font-mono text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all border ${impactMode ? "bg-[#F94144]/15 border-[#F94144]/50 text-[#F94144]" : "bg-transparent border-[#27272A] text-[#8A8A93] hover:border-[#3f3f46]"}`}>
               <Zap className="w-3 h-3" /> {impactMode ? "IMPACT ON" : "IMPACT"}
+            </button>
+            <button data-testid="signature-mode-toggle" onClick={() => setSignatureMode(!signatureMode)}
+              className={`h-7 px-3 rounded-sm font-mono text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all border ${signatureMode ? "bg-[#8B5CF6]/15 border-[#8B5CF6]/50 text-[#8B5CF6]" : "bg-transparent border-[#27272A] text-[#8A8A93] hover:border-[#3f3f46]"}`}>
+              <Sparkles className="w-3 h-3" /> {signatureMode ? "SIGNATURE ON" : "SIGNATURE"}
             </button>
             <span className="font-mono text-xs text-[#8A8A93]">v5.0</span>
           </div>
