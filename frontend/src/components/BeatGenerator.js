@@ -48,6 +48,14 @@ const PRESETS = [
   { id: "central_cee", label: "CENTRAL CEE" },
   { id: "southside", label: "SOUTHSIDE" },
 ];
+const MOODS = [
+  { id: "auto", label: "AUTO" },
+  { id: "dark", label: "DARK" },
+  { id: "sad", label: "SAD" },
+  { id: "aggressive", label: "AGGRESSIVE" },
+  { id: "melodic", label: "MELODIC" },
+  { id: "drill", label: "DRILL" },
+];
 const KEYS = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const SCALE_OPTS = [
   { id: "minor", label: "Minor" }, { id: "minor_pentatonic", label: "Pentatonic" },
@@ -142,6 +150,7 @@ export default function BeatGenerator() {
   const [scale, setScale] = useState("minor");
   const [seed, setSeed] = useState("");
   const [preset, setPreset] = useState("none");
+  const [mood, setMood] = useState("auto");
   const [proMode, setProMode] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(null);
@@ -194,6 +203,7 @@ export default function BeatGenerator() {
       const body = { bpm, duration, style, key: musKey, scale, mode: proMode ? "pro" : "standard" };
       if (seed) body.seed = parseInt(seed, 10) || undefined;
       if (preset && preset !== "none") body.preset = preset;
+      if (mood && mood !== "auto") body.mood = mood;
       const r = await axios.post(`${API}/beats/generate`, body, { timeout: 120000 });
       setCurrentBeat(r.data);
       const score = r.data.info?.score?.overall || 0;
@@ -210,6 +220,7 @@ export default function BeatGenerator() {
       const body = { bpm, duration: Math.min(duration, 120), style, key: musKey, scale, mode: proMode ? "pro" : "standard" };
       if (seed) body.seed = parseInt(seed, 10) || undefined;
       if (preset && preset !== "none") body.preset = preset;
+      if (mood && mood !== "auto") body.mood = mood;
       const r = await axios.post(`${API}/beats/generate-multi`, body, { timeout: 300000 });
       setMultiBeats(r.data.beats);
       setBestId(r.data.best_id);
@@ -355,6 +366,19 @@ export default function BeatGenerator() {
               </Select>
             </div>
 
+            {/* MOOD */}
+            <div data-testid="mood-control" className="control-panel rounded-sm p-3 border-[#8B5CF6]/20">
+              <div className="flex items-center gap-2 mb-1.5"><Music className="w-3 h-3 text-[#8B5CF6]" /><span className="font-mono text-[9px] tracking-wider uppercase text-[#8B5CF6]">MOOD</span></div>
+              <div className="flex gap-1 flex-wrap">
+                {MOODS.map(m => (
+                  <button key={m.id} data-testid={`mood-${m.id}`} onClick={() => setMood(m.id)}
+                    className={`px-2 py-1 rounded-sm font-mono text-[8px] uppercase tracking-wider transition-all border ${mood === m.id ? "bg-[#8B5CF6]/20 border-[#8B5CF6]/50 text-[#8B5CF6]" : "bg-transparent border-[#27272A] text-[#8A8A93] hover:border-[#3f3f46]"}`}>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div data-testid="bpm-control" className="control-panel rounded-sm p-3">
               <div className="flex items-center justify-between mb-2">
                 <span className="font-mono text-xs tracking-[0.2em] uppercase text-[#8A8A93]">BPM</span>
@@ -469,8 +493,8 @@ export default function BeatGenerator() {
                   <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">SCORE QUALITE</span>
                   <span className="font-mono text-xl font-bold text-white">{currentBeat.info.score.overall}<span className="text-[#8A8A93] text-xs">/100</span></span>
                 </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {[{k:"density",l:"Densite",c:"#F94144"},{k:"energy",l:"Energie",c:"#F59E0B"},{k:"groove",l:"Groove",c:"#4361EE"},{k:"balance",l:"Balance",c:"#10B981"}].map(({k,l,c}) => (
+                <div className="grid grid-cols-5 gap-2">
+                  {[{k:"density",l:"Densite",c:"#F94144"},{k:"energy",l:"Energie",c:"#F59E0B"},{k:"groove",l:"Groove",c:"#4361EE"},{k:"balance",l:"Balance",c:"#10B981"},{k:"variety",l:"Variete",c:"#8B5CF6"}].map(({k,l,c}) => (
                     <div key={k} className="text-center">
                       <div className="h-1 bg-[#27272A] rounded-full overflow-hidden mb-1">
                         <div className="h-full rounded-full transition-all" style={{width:`${currentBeat.info.score[k] || 0}%`, backgroundColor: c}} />
@@ -528,6 +552,7 @@ export default function BeatGenerator() {
                     {currentBeat.info?.ai_enhanced && <span className="font-mono text-[7px] text-[#4361EE] bg-[#4361EE]/10 px-1 py-0.5 rounded-sm">AI</span>}
                     {currentBeat.info?.mode === "pro" && <span className="font-mono text-[7px] text-[#F59E0B] bg-[#F59E0B]/10 px-1 py-0.5 rounded-sm">PRO</span>}
                     {currentBeat.info?.preset && <span className="font-mono text-[7px] text-[#10B981] bg-[#10B981]/10 px-1 py-0.5 rounded-sm">{currentBeat.info.preset.replace("_"," ").toUpperCase()}</span>}
+                    {currentBeat.info?.mood && <span className="font-mono text-[7px] text-[#8B5CF6] bg-[#8B5CF6]/10 px-1 py-0.5 rounded-sm">{currentBeat.info.mood.toUpperCase()}</span>}
                   </div>
                 ) : <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">PRET</span>}
                 <span className="font-mono text-[9px] text-[#8A8A93]">{currentBeat ? `${fmt(currentTime)} / ${fmt(audioDuration || currentBeat.duration)}` : "--:--"}</span>

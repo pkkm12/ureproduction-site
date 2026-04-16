@@ -123,8 +123,9 @@ class BeatGenerateRequest(BaseModel):
     key: str = Field(default="C")
     scale: str = Field(default="minor")
     seed: Optional[int] = None
-    mode: str = Field(default="standard")  # standard or pro
-    preset: Optional[str] = None  # artist preset name
+    mode: str = Field(default="standard")
+    preset: Optional[str] = None
+    mood: Optional[str] = None  # dark, sad, aggressive, melodic, drill
 
 
 class BeatResponse(BaseModel):
@@ -234,7 +235,8 @@ async def generate_beat(request: BeatGenerateRequest):
 
     master, stems, structure, info, midi_data = beat_engine.render_full_beat(
         bpm, request.duration, style, key, scale,
-        seed=request.seed, ai_comp=comp_data, pro_mode=is_pro
+        seed=request.seed, ai_comp=comp_data, pro_mode=is_pro,
+        mood=request.mood
     )
 
     if request.preset:
