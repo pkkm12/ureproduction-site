@@ -422,6 +422,79 @@ async def generate_multi(request: BeatGenerateRequest):
     return MultiGenResponse(beats=results, best_id=best_id)
 
 
+class QualityMaxResponse(BaseModel):
+    beat: BeatResponse
+    candidates_tested: int
+    improvement_passes: int
+    workflow: List[str]
+
+
+@api_router.post("/beats/quality-max", response_model=QualityMaxResponse)
+async def quality_max(request: BeatGenerateRequest):
+    """QUALITE MAX: Generate 5 beats, pick best, auto-improve twice. Full autonomous workflow."""
+    workflow = []
+    base_seed = request.seed if request.seed else np.random.randint(0, 100000)
+
+    # Phase 1: Generate 5 candidates
+    workflow.append("Phase 1: Generation de 5 candidats...")
+    candidates = []
+    for i in range(5):
+        req = BeatGenerateRequest(
+            bpm=request.bpm, duration=min(request.duration, 120),
+            style=request.style, key=request.key, scale=request.scale,
+            seed=int(base_seed + i * 5555), mode="pro", preset=request.preset,
+            mood=request.mood,
+        )
+        beat = await generate_beat(req)
+        candidates.append(beat)
+
+    # Phase 2: Score and rank
+    workflow.append("Phase 2: Analyse et scoring des 5 candidats")
+    candidates.sort(key=lambda b: b.info.get('score', {}).get('overall', 0), reverse=True)
+    best = candidates[0]
+    best_score = best.info.get('score', {}).get('overall', 0)
+    workflow.append(f"Meilleur candidat: {best_score}/100")
+
+    # Phase 3: Auto-improve the best (2 passes)
+    passes = 0
+    current_id = best.id
+    for p in range(2):
+        workflow.append(f"Phase 3.{p+1}: Amelioration IA (passe {p+1})")
+        try:
+            improved = await improve_beat(current_id)
+            new_score = improved.info.get('score', {}).get('overall', 0)
+            if new_score >= best_score:
+                best = improved
+                best_score = new_score
+                current_id = improved.id
+                passes += 1
+                workflow.append(f"  Score ameliore: {new_score}/100")
+            else:
+                workflow.append(f"  Pas d'amelioration ({new_score} vs {best_score}), arret")
+                break
+        except Exception:
+            workflow.append("  Erreur amelioration, arret")
+            break
+
+    # Phase 4: Delete losing candidates (cleanup)
+    workflow.append("Phase 4: Nettoyage des candidats inferieurs")
+    for c in candidates:
+        if c.id != best.id:
+            try:
+                await delete_beat(c.id)
+            except Exception:
+                pass
+
+    workflow.append(f"Resultat final: {best_score}/100")
+
+    return QualityMaxResponse(
+        beat=best,
+        candidates_tested=5,
+        improvement_passes=passes,
+        workflow=workflow,
+    )
+
+
 @api_router.post("/beats/{beat_id}/improve", response_model=BeatResponse)
 async def improve_beat(beat_id: str):
     """Use AI to analyze and improve a beat."""

@@ -165,6 +165,8 @@ export default function BeatGenerator() {
   const [multiBeats, setMultiBeats] = useState(null); // multi-gen results
   const [bestId, setBestId] = useState(null);
   const [isImproving, setIsImproving] = useState(false);
+  const [isQualityMax, setIsQualityMax] = useState(false);
+  const [qualityWorkflow, setQualityWorkflow] = useState(null);
   const [regenPart, setRegenPart] = useState(null); // which part is regenerating
   const audioRef = useRef(null);
   const progressRef = useRef(null);
@@ -247,6 +249,24 @@ export default function BeatGenerator() {
     finally { setIsImproving(false); }
   };
 
+  const handleQualityMax = async () => {
+    setIsQualityMax(true); setIsGenerating(true); setProgress(0); setMultiBeats(null); setQualityWorkflow(null);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const body = { bpm, duration: Math.min(duration, 120), style, key: musKey, scale, mode: "pro" };
+      if (seed) body.seed = parseInt(seed, 10) || undefined;
+      if (preset && preset !== "none") body.preset = preset;
+      if (mood && mood !== "auto") body.mood = mood;
+      const r = await axios.post(`${API}/beats/quality-max`, body, { timeout: 600000 });
+      setCurrentBeat(r.data.beat);
+      setQualityWorkflow(r.data.workflow);
+      const score = r.data.beat.info?.score?.overall || 0;
+      toast.success(`QUALITE MAX: ${score}/100 (${r.data.candidates_tested} testes, ${r.data.improvement_passes} ameliorations)`);
+      fetchBeats();
+    } catch (e) { toast.error("Erreur Qualite Max"); }
+    finally { setIsQualityMax(false); setIsGenerating(false); }
+  };
+
   const handleRegenPart = async (part) => {
     if (!currentBeat) return;
     setRegenPart(part);
@@ -300,7 +320,7 @@ export default function BeatGenerator() {
     setExportingFolder(true);
     try {
       const dirHandle = await window.showDirectoryPicker({ startIn: "desktop", mode: "readwrite" });
-      const projName = `TrapStudioPro_${currentBeat.style}_${currentBeat.bpm}bpm_${currentBeat.id.slice(0, 8)}`;
+      const projName = `BeatmakerKiller_${currentBeat.style}_${currentBeat.bpm}bpm_${currentBeat.id.slice(0, 8)}`;
       const projDir = await dirHandle.getDirectoryHandle(projName, { create: true });
       const writeFile = async (url, name) => { try { const res = await fetch(url); if (!res.ok) return; const blob = await res.blob(); const fh = await projDir.getFileHandle(name, { create: true }); const w = await fh.createWritable(); await w.write(blob); await w.close(); } catch (e) {} };
       await writeFile(`${API}/beats/${currentBeat.id}/audio`, currentBeat.filename);
@@ -324,14 +344,14 @@ export default function BeatGenerator() {
         <header data-testid="app-header" className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 bg-[#F94144] rounded-sm flex items-center justify-center"><Zap className="w-5 h-5 text-white" strokeWidth={2.5} /></div>
-            <div><h1 className="font-heading text-xl font-black tracking-tighter uppercase text-white">TRAP STUDIO PRO</h1><p className="font-mono text-[9px] tracking-[0.2em] uppercase text-[#8A8A93]">AI BEATMAKER ENGINE</p></div>
+            <div><h1 className="font-heading text-xl font-black tracking-tighter uppercase text-white">BEATMAKERKILLER</h1><p className="font-mono text-[9px] tracking-[0.2em] uppercase text-[#8A8A93]">AI PRODUCTION ENGINE</p></div>
           </div>
           <div className="flex items-center gap-3">
             <button data-testid="pro-mode-toggle" onClick={() => setProMode(!proMode)}
               className={`h-7 px-3 rounded-sm font-mono text-[9px] uppercase tracking-wider flex items-center gap-1.5 transition-all border ${proMode ? "bg-[#F59E0B]/15 border-[#F59E0B]/50 text-[#F59E0B]" : "bg-transparent border-[#27272A] text-[#8A8A93] hover:border-[#3f3f46]"}`}>
               <Crown className="w-3 h-3" /> {proMode ? "PRO ON" : "PRO"}
             </button>
-            <span className="font-mono text-xs text-[#8A8A93]">v4.0</span>
+            <span className="font-mono text-xs text-[#8A8A93]">v5.0</span>
           </div>
         </header>
 
@@ -349,7 +369,7 @@ export default function BeatGenerator() {
                 </div>
               ))}
               <p className="font-mono text-[7px] text-[#8A8A93] mt-2">Importe tes WAV (multi-samples supportes). Sans sample = silence.</p>
-              <p className="font-mono text-[7px] text-[#4361EE] mt-0.5">Genere → Exporte MIDI → Finalise dans FL Studio</p>
+              <p className="font-mono text-[7px] text-[#4361EE] mt-0.5">Importe → Genere → Exporte</p>
             </div>
           </div>
 
@@ -437,6 +457,11 @@ export default function BeatGenerator() {
                 </button>
               </TooltipTrigger><TooltipContent className="bg-[#121214] border-[#27272A] text-white font-mono text-xs">Generer 3 beats, garder le meilleur</TooltipContent></Tooltip>
             </div>
+            {/* QUALITE MAX */}
+            <button data-testid="quality-max-button" onClick={handleQualityMax} disabled={isGenerating || isImproving || isQualityMax}
+              className={`w-full h-10 rounded-sm font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all border active:scale-[0.98] ${isQualityMax ? "animate-pulse bg-[#F59E0B]/20 border-[#F59E0B]/50 text-[#F59E0B]" : "bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B] hover:bg-[#F59E0B]/20 disabled:opacity-40"}`}>
+              {isQualityMax ? <><Loader2 className="w-4 h-4 animate-spin" />ANALYSE EN COURS...</> : <><Crown className="w-4 h-4" />QUALITE MAX</>}
+            </button>
             <div className="flex gap-2">
               <Tooltip><TooltipTrigger asChild>
                 <button data-testid="improve-button" onClick={handleImprove} disabled={isGenerating || isImproving || !currentBeat}
@@ -502,6 +527,18 @@ export default function BeatGenerator() {
                       <span className="font-mono text-[7px] text-[#8A8A93]">{l}</span>
                       <span className="font-mono text-[8px] text-white block">{currentBeat.info.score[k] || 0}</span>
                     </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Quality Max workflow */}
+            {qualityWorkflow && (
+              <div data-testid="quality-workflow" className="control-panel rounded-sm p-3">
+                <span className="font-mono text-[9px] tracking-wider uppercase text-[#F59E0B] block mb-2">WORKFLOW QUALITE MAX</span>
+                <div className="space-y-0.5">
+                  {qualityWorkflow.map((step, i) => (
+                    <p key={i} className={`font-mono text-[7px] ${step.startsWith('Phase') ? 'text-[#F59E0B]' : step.includes('Resultat') ? 'text-[#10B981] font-bold' : 'text-[#8A8A93]'}`}>{step}</p>
                   ))}
                 </div>
               </div>
@@ -630,7 +667,7 @@ export default function BeatGenerator() {
             </div>
           </div>
         </div>
-        <footer className="mt-4 text-center"><p className="font-mono text-[8px] text-[#8A8A93] tracking-[0.2em] uppercase">TRAP STUDIO PRO / AI BEATMAKER ENGINE</p></footer>
+        <footer className="mt-4 text-center"><p className="font-mono text-[8px] text-[#8A8A93] tracking-[0.2em] uppercase">BEATMAKERKILLER / AI PRODUCTION ENGINE</p></footer>
       </div>
     </TooltipProvider>
   );
