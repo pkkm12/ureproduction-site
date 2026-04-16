@@ -3,27 +3,21 @@
 ## Product
 AI Production Engine — elite-level autonomous trap beat creation.
 
-## Feature Summary
+## FULL QA: iteration 17 — 100% (30/30 backend + all frontend)
 
-### Generation Modes
-- GENERER (single), x3 (multi-gen), QUALITE MAX (5 candidates)
-- MODE BEATMAKER HUMAIN (6-phase pipeline)
-- **MODE ELITE** (8+8 candidates, 2 rounds, taste scoring, top 6%)
-
-### Engine
-- Mood (dark/sad/aggressive/melodic/drill), Signature motif, Organic pocket
-- Impact mode (drops/silence), Signature mode (hooks/breaks/grace notes)
-- 808 glides, pro drums, auto-mix, artist presets
+## All Features
+- 5 gen modes: Standard, Multi x3, Qualite Max, Beatmaker Humain, ELITE
+- 5 moods: dark/sad/aggressive/melodic/drill
+- 3 toggles: PRO, IMPACT, SIGNATURE
+- Signature motif system (evolves per section)
+- Organic groove (pocket feel, velocity curves)
+- Real drops (true silence + impact boom)
+- Melody dropout (drums-only moments)
 - 10-metric scoring (9 scores + taste)
-- Quality gate, layer compatibility, elite quality gate
+- Quality gate + Elite quality gate
+- Layer compatibility check
+- Auto-detection samples + kits save/load
+- Export: WAV + stems + MIDI + ZIP
+- Desktop: Electron + Browser
 
-### Samples
-- Auto-detection with confidence %, kits save/load, drag & drop
-
-### Export
-- WAV + stems + MIDI + ZIP
-
-### Desktop
-- Electron + Browser, build.bat/start.bat
-
-## Testing: 16 iterations, all 100%
+## Testing: 17 iterations, all 100%
