@@ -127,6 +127,7 @@ class BeatGenerateRequest(BaseModel):
     mode: str = Field(default="standard")
     preset: Optional[str] = None
     mood: Optional[str] = None  # dark, sad, aggressive, melodic, drill
+    impact: bool = False  # impact mode: stronger drops, more silence, more contrast
 
 
 class BeatResponse(BaseModel):
@@ -394,7 +395,7 @@ async def generate_beat(request: BeatGenerateRequest):
     master, stems, structure, info, midi_data = beat_engine.render_full_beat(
         bpm, request.duration, style, key, scale,
         seed=request.seed, ai_comp=comp_data, pro_mode=is_pro,
-        mood=request.mood
+        mood=request.mood, impact_mode=request.impact
     )
 
     if request.preset:

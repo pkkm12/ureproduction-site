@@ -160,33 +160,36 @@ MELODY_MOTIFS = {
 }
 
 # ── ARRANGEMENT MAPS ──
-# For each section, which elements play. Intro uses per-bar progressive entry.
+# Simplified: verse is SPARSE (less is more), chorus is FULL, bridge is STRIPPED
 ARRANGEMENT = {
     'intro': {
-        'kick': [False,False,False,True,True,True,True,True],
-        'snare':[False,False,False,False,True,True,True,True],
+        'kick': [False,False,False,False,True,True,True,True],
+        'snare':[False]*8,
         'clap': [False]*8,
-        'hihat':[False,True,True,True,True,True,True,True],
-        'openhat':[False]*6+[True,True],
-        'perc': [False]*6+[True,True],
-        'melody':[False,False,True,True,True,True,True,True],
+        'hihat':[False,False,True,True,True,True,True,True],
+        'openhat':[False]*8,
+        'perc': [False]*8,
+        'melody':[False,False,False,True,True,True,True,True],
         'counter':[False]*8, 'arp':[False]*8,
-        'pad':[False,True,True,True,True,True,True,True],
-        'chords':[False,False,True,True,True,True,True,True],
-        'bass': [False,False,False,False,True,True,True,True],
+        'pad':[False,False,True,True,True,True,True,True],
+        'chords':[False]*8,
+        'bass': [False,False,False,False,False,True,True,True],
     },
     'verse': {
-        'kick':True,'snare':True,'clap':True,'hihat':True,'openhat':True,
-        'perc':True,'melody':True,'counter':False,'arp':False,
-        'pad':True,'chords':True,'bass':True,
+        # SIMPLIFIED: no counter, no arp, no pad — just core elements
+        'kick':True,'snare':True,'clap':False,'hihat':True,'openhat':True,
+        'perc':False,'melody':True,'counter':False,'arp':False,
+        'pad':False,'chords':True,'bass':True,
     },
     'chorus': {
+        # FULL: everything plays — maximum impact
         'kick':True,'snare':True,'clap':True,'hihat':True,'openhat':True,
         'perc':True,'melody':True,'counter':True,'arp':True,
         'pad':True,'chords':True,'bass':True,
     },
     'bridge': {
-        'kick':False,'snare':False,'clap':False,'hihat':True,'openhat':False,
+        # STRIPPED: melody + harmony only, no drums — total rupture
+        'kick':False,'snare':False,'clap':False,'hihat':False,'openhat':False,
         'perc':False,'melody':True,'counter':False,'arp':True,
         'pad':True,'chords':True,'bass':True,
     },
@@ -196,13 +199,14 @@ ARRANGEMENT = {
         'pad':True,'chords':True,'bass':True,
     },
     'outro': {
-        'kick':True,'snare':True,'clap':True,'hihat':True,'openhat':True,
-        'perc':True,'melody':True,'counter':False,'arp':False,
-        'pad':True,'chords':True,'bass':True,
+        'kick':True,'snare':True,'clap':False,'hihat':True,'openhat':False,
+        'perc':False,'melody':True,'counter':False,'arp':False,
+        'pad':True,'chords':False,'bass':True,
     },
 }
 
-SEC_ENERGY = {'intro':.3, 'verse':.6, 'chorus':.9, 'bridge':.45, 'drop':1.0, 'outro':.35}
+# Energy per section — controls density, NOT just volume
+SEC_ENERGY = {'intro':.25, 'verse':.55, 'chorus':1.0, 'bridge':.30, 'drop':1.0, 'outro':.30}
 
 
 def midi_to_freq(m):
@@ -947,7 +951,7 @@ class TrapBeatEngine:
         return pad * .15
 
     # ── TRANSITIONS ──
-    def _render_transitions(self, structure, tot, spb_sec, sd):
+    def _render_transitions(self, structure, tot, spb_sec, sd, impact_mode=False):
         a = np.zeros(tot, np.float32)
         silence_mask = np.ones(tot, np.float32)
         bar_offset = 0
@@ -955,66 +959,104 @@ class TrapBeatEngine:
         has_fx = fx is not None
         has_any_drums = any(name in self.samples for name in SAMPLE_REQUIRED)
 
+        silence_bars = 2 if impact_mode else 1
+        impact_vol = .7 if impact_mode else .5
+
         for i, (sec_type, bars) in enumerate(structure):
             sec_start = int(bar_offset * spb_sec * self.sr)
 
             if sec_type in ('chorus', 'drop') and i > 0:
-                # Pre-drop volume dip (silence mask only — no sound generated)
-                silence_start = max(0, sec_start - int(sd * self.sr * 2))
-                silence_end = sec_start
-                if silence_start < tot and silence_end <= tot:
-                    silence_mask[silence_start:silence_end] *= .15
-
-                # Riser, impact, crash — ONLY if user has imported sounds
-                if has_any_drums:
-                    # Riser
-                    riser_dur = int(2 * spb_sec * self.sr)
-                    riser_start = max(0, sec_start - riser_dur)
-                    actual_dur = sec_start - riser_start
-                    if actual_dur > 0:
-                        t = np.linspace(0, 1, actual_dur)
-                        riser = np.random.randn(actual_dur).astype(np.float32) * (t ** 2.5) * .22
+                # ── REAL DROP: true silence before chorus ──
+                silence_dur = int(silence_bars * spb_sec * self.sr)
+                silence_start = max(0, sec_start - silence_dur)
+                if silence_start < tot and sec_start <= tot:
+                    silence_mask[silence_start:min(sec_start, tot)] = 0.0
+                    # Tiny build noise at the end of silence
+                    build_n = min(int(.3 * self.sr), sec_start - silence_start)
+                    if build_n > 0 and has_any_drums:
+                        t_b = np.linspace(0, 1, build_n)
+                        build = np.random.randn(build_n).astype(np.float32) * (t_b ** 3) * .10
                         try:
-                            b, coeff = signal.butter(2, 3000 / (self.sr / 2), 'high')
-                            riser = signal.lfilter(b, coeff, riser)
+                            b, coeff = signal.butter(2, 4000 / (self.sr / 2), 'high')
+                            build = signal.lfilter(b, coeff, build).astype(np.float32)
                         except Exception:
                             pass
-                        end = min(riser_start + actual_dur, tot)
+                        bs = sec_start - build_n
+                        if 0 <= bs and bs + build_n <= tot:
+                            a[bs:bs + build_n] += build
+
+                # ── IMPACT at chorus start ──
+                if sec_start < tot and has_any_drums:
+                    imp_dur = int(.25 * self.sr)
+                    t_imp = np.linspace(0, .25, imp_dur)
+                    boom = np.sin(2 * np.pi * 40 * t_imp) * np.exp(-t_imp * 10) * impact_vol
+                    burst = np.random.randn(imp_dur) * np.exp(-t_imp * 20) * impact_vol * .4
+                    impact = (boom + burst).astype(np.float32)
+                    end = min(sec_start + imp_dur, tot)
+                    a[sec_start:end] += impact[:end - sec_start]
+
+                # ── RISER before silence (impact mode) ──
+                if has_any_drums and impact_mode:
+                    riser_dur = int(3 * spb_sec * self.sr)
+                    riser_start = max(0, silence_start - riser_dur)
+                    actual = silence_start - riser_start
+                    if actual > 0:
+                        t = np.linspace(0, 1, actual)
+                        riser = np.random.randn(actual).astype(np.float32) * (t ** 2) * .18
+                        try:
+                            b, coeff = signal.butter(2, 3000 / (self.sr / 2), 'high')
+                            riser = signal.lfilter(b, coeff, riser).astype(np.float32)
+                        except Exception:
+                            pass
+                        end = min(riser_start + actual, tot)
                         a[riser_start:end] += riser[:end - riser_start]
 
-                    # Impact
-                    if sec_start < tot:
-                        impact_dur = int(.2 * self.sr)
-                        t_imp = np.linspace(0, .2, impact_dur)
-                        boom = np.sin(2 * np.pi * 45 * t_imp) * np.exp(-t_imp * 12) * .5
-                        burst = np.random.randn(impact_dur) * np.exp(-t_imp * 25) * .18
-                        impact = (boom + burst).astype(np.float32)
-                        end = min(sec_start + impact_dur, tot)
-                        a[sec_start:end] += impact[:end - sec_start]
-
-            # Reverse crash — only if user has drum samples
-            if i > 0 and sec_type in ('chorus', 'verse', 'drop', 'bridge') and has_any_drums:
-                crash_dur = int(spb_sec * self.sr)
+            # Reverse crash at verse/bridge starts
+            if i > 0 and sec_type in ('verse', 'bridge') and has_any_drums:
+                crash_dur = int(spb_sec * self.sr * .5)
                 crash_start = max(0, sec_start - crash_dur)
                 if crash_dur > 0 and crash_start < tot:
                     t_c = np.linspace(0, 1, crash_dur)
                     crash = np.random.randn(crash_dur).astype(np.float32)
                     try:
-                        b, coeff = signal.butter(2, 4000 / (self.sr / 2), 'high')
-                        crash = signal.lfilter(b, coeff, crash)
+                        b, coeff = signal.butter(2, 5000 / (self.sr / 2), 'high')
+                        crash = signal.lfilter(b, coeff, crash).astype(np.float32)
                     except Exception:
                         pass
-                    crash *= (t_c ** 1.5) * .1
+                    crash *= (t_c ** 1.5) * .08
                     end = min(crash_start + crash_dur, tot)
                     a[crash_start:end] += crash[:end - crash_start]
 
-            # FX user sample at boundary
+            # FX sample at boundary
             if i > 0 and sec_start < tot and has_fx:
                 end = min(sec_start + len(fx), tot)
-                a[sec_start:end] += fx[:end - sec_start] * .35
+                a[sec_start:end] += fx[:end - sec_start] * .30
 
             bar_offset += bars
         return a, silence_mask
+
+    def _build_melody_mask(self, structure, tot, spb_sec, impact_mode=False):
+        """Melody dropout in verse for drums-only moments."""
+        mask = np.ones(tot, np.float32)
+        if not impact_mode:
+            return mask
+        bar_offset = 0
+        for sec_type, bars in structure:
+            sec_start = int(bar_offset * spb_sec * self.sr)
+            if sec_type == 'verse' and bars >= 6:
+                dropout_bar = bars // 2
+                ds = sec_start + int(dropout_bar * spb_sec * self.sr)
+                de = min(ds + int(2 * spb_sec * self.sr), tot)
+                if ds < tot:
+                    fade = min(int(.1 * SAMPLE_RATE), (de - ds) // 4)
+                    if fade > 0 and ds + fade < tot:
+                        mask[ds:ds + fade] = np.linspace(1, 0, fade)
+                    if ds + fade < de - fade:
+                        mask[ds + fade:de - fade] = 0.0
+                    if fade > 0 and de - fade < tot and de <= tot:
+                        mask[de - fade:de] = np.linspace(0, 1, fade)
+            bar_offset += bars
+        return mask
 
     # ── AUTO-MIX ──
     def _auto_mix(self, stems, master, tot):
@@ -1089,7 +1131,7 @@ class TrapBeatEngine:
 
     # ── FULL RENDER ──
     def render_full_beat(self, bpm, dur_sec, style, key_name, scale_name,
-                         seed=None, ai_comp=None, pro_mode=False, mood=None):
+                         seed=None, ai_comp=None, pro_mode=False, mood=None, impact_mode=False):
         if seed is not None: np.random.seed(seed)
         else: np.random.seed()
 
@@ -1210,8 +1252,13 @@ class TrapBeatEngine:
             bo += bars
 
         # TRANSITIONS
-        fx_audio, silence_mask = self._render_transitions(structure, tot, spb, sd)
+        fx_audio, silence_mask = self._render_transitions(structure, tot, spb, sd, impact_mode)
+        melody_mask = self._build_melody_mask(structure, tot, spb, impact_mode)
         stems['fx'] = fx_audio
+
+        # Apply melody mask (drums-only moments in impact mode)
+        stems['melody'] *= melody_mask[:len(stems['melody'])]
+        stems['harmony'] *= melody_mask[:len(stems['harmony'])]
 
         # MASTER MIX
         master = np.zeros(tot, np.float32)
@@ -1237,6 +1284,7 @@ class TrapBeatEngine:
             'seed': seed, 'ai_enhanced': ai_comp is not None,
             'loaded_samples': loaded,
             'has_signature': signature is not None and len(signature) > 0,
+            'impact_mode': impact_mode,
             'midi_tracks': ['Kick','Snare','Clap','Hi-Hat','Open Hat','Percussion',
                             '808 Bass','Melody','Counter Melody','Chords'],
         }
