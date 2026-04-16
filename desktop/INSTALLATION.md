@@ -1,81 +1,68 @@
-# TRAP STUDIO PRO - Installation Desktop
+# BEATMAKERKILLER - Guide d'Installation
 
-## Prerequis
+## Prerequis (2 logiciels gratuits)
 
-Installe ces 2 programmes gratuits :
+**Python** : https://www.python.org/downloads/
+- Telecharge et installe
+- COCHE "Add Python to PATH" pendant l'installation
 
-### Python
-1. Va sur **https://www.python.org/downloads/**
-2. Clique le bouton jaune "Download"
-3. Lance l'installateur
-4. **COCHE "Add Python to PATH"** (en bas de la fenetre)
-5. Clique "Install Now"
+**Node.js** : https://nodejs.org/
+- Telecharge la version LTS et installe
 
-### Node.js
-1. Va sur **https://nodejs.org/**
-2. Telecharge la version **LTS** (bouton de gauche)
-3. Installe en cliquant "Next" partout
+## Installation (3 etapes)
 
----
+### 1. Telecharge le projet
+Dezippe-le dans un dossier simple, par exemple :
+```
+C:\BeatmakerKiller\
+```
+(evite OneDrive ou les chemins longs)
+
+### 2. Build (une seule fois)
+Double-clique sur `desktop/build.bat`
+Attends 3-5 minutes.
+
+### 3. Lance l'application
+Double-clique sur `desktop/start.bat`
+Ton navigateur s'ouvre automatiquement.
 
 ## Utilisation
 
-### Etape 1 : Telecharge le projet depuis GitHub
-Dezippe-le sur ton Bureau ou dans un dossier simple (evite OneDrive).
+1. Importe tes sons WAV (drag & drop ou clic)
+2. Choisis mood, BPM, style
+3. Clique GENERER (rapide) ou MODE ELITE (meilleure qualite, 2-4 min)
+4. Exporte en ZIP (master + stems + MIDI)
 
-### Etape 2 : Build (une seule fois)
-1. Ouvre le dossier `desktop`
-2. **Double-clique sur `build.bat`**
-3. Attends la fin (3-5 minutes)
+## Modes disponibles
 
-### Etape 3 : Lancer l'application
-1. **Double-clique sur `start.bat`** dans le dossier `desktop`
-2. Ton navigateur s'ouvre automatiquement sur Trap Studio Pro
-3. Pour arreter : ferme la fenetre noire du terminal
+- **GENERER** : 1 beat rapide (~10s)
+- **x3** : 3 beats, garde le meilleur (~45s)
+- **QUALITE MAX** : 5 candidats, selectionne + ameliore (~75s)
+- **BEATMAKER HUMAIN** : Pipeline complet 6 phases (~90s)
+- **MODE ELITE** : 16 candidats, 2 rounds, ultra-selectif (~2-4 min)
 
----
+## Toggles
 
-## Optionnel : Mode Electron (fenetre separee)
-Si tu preferes une fenetre dediee au lieu du navigateur :
-1. Double-clique sur `start-dev.bat` (installe Electron la premiere fois)
+- **PRO** : Mode professionnel avance
+- **IMPACT** : Drops plus forts, silences, contrastes
+- **SIGNATURE** : Hook renforce, grace notes, breaks
 
-## Optionnel : Compositions IA
-1. Va sur **https://platform.openai.com/api-keys**
+## IA (optionnel)
+
+Pour les compositions IA (melodies generees par intelligence artificielle) :
+1. Va sur https://platform.openai.com/api-keys
 2. Cree une cle API
-3. Ouvre `backend/.env` avec le Bloc-notes
+3. Ouvre `backend/.env.desktop` avec le Bloc-notes
 4. Ajoute : `OPENAI_API_KEY=sk-ta-cle-ici`
 
 Sans cle, l'app fonctionne avec des compositions aleatoires.
 
----
-
 ## Problemes courants
 
-**"Python n'est pas reconnu"**
-→ Reinstalle Python, coche "Add Python to PATH", redemarre le PC
+**"Python n'est pas reconnu"** → Reinstalle Python, coche "Add Python to PATH", redemarre le PC
 
-**"Node n'est pas reconnu"**
-→ Reinstalle Node.js, redemarre le PC
+**"Node n'est pas reconnu"** → Reinstalle Node.js, redemarre le PC
 
-**Le build echoue**
-→ Ouvre un terminal dans le dossier du projet et tape :
-```
-cd frontend
-npm install --legacy-peer-deps
-npx craco build
-```
+**Ecran noir** → Lance build.bat d'abord, puis start.bat
 
-**Erreur OneDrive / chemin trop long**
-→ Deplace le projet dans `C:\TrapStudioPro\` (chemin court, pas dans OneDrive)
-
----
-
-## Fichiers
-
-```
-desktop/
-  build.bat        ← Build (lance 1 fois)
-  start.bat        ← Lancer l'app (navigateur)
-  start-dev.bat    ← Lancer en mode Electron
-  build-frontend.js ← Script de build automatique
-```
+**Chemin OneDrive** → Deplace le projet dans C:\BeatmakerKiller\
