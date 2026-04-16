@@ -1206,6 +1206,111 @@ class TrapBeatEngine:
             'credibility': credibility, 'overall': overall,
         }
 
+    def check_layer_compatibility(self, stems):
+        """Check how well layers work together. Returns compatibility score + details."""
+        issues = []
+        bonuses = []
+        score = 70  # Start neutral
+
+        drums = stems.get('drums', np.zeros(1))
+        bass = stems.get('bass', np.zeros(1))
+        melody = stems.get('melody', np.zeros(1))
+        harmony = stems.get('harmony', np.zeros(1))
+        total = max(len(drums), 1)
+        chunk_n = 32
+        cs = max(1, total // chunk_n)
+
+        # 1. Kick + 808 rhythmic sync
+        drums_rms = float(np.sqrt(np.mean(drums ** 2)))
+        bass_rms = float(np.sqrt(np.mean(bass ** 2)))
+        if drums_rms > .005 and bass_rms > .005:
+            # Check temporal correlation: kick and 808 should fire at similar times
+            d_env = np.array([float(np.max(np.abs(drums[i*cs:(i+1)*cs]))) for i in range(min(chunk_n, total//max(cs,1)))])
+            b_env = np.array([float(np.max(np.abs(bass[i*cs:(i+1)*cs]))) for i in range(min(chunk_n, total//max(cs,1)))])
+            if len(d_env) == len(b_env) and len(d_env) > 4:
+                corr = float(np.corrcoef(d_env, b_env)[0, 1]) if np.std(d_env) > 0 and np.std(b_env) > 0 else 0
+                if corr > .3:
+                    bonuses.append("Kick/808 bien synchronises")
+                    score += 8
+                elif corr < -.1:
+                    issues.append("Kick/808 desynchronises")
+                    score -= 8
+
+        # 2. Melody + Harmony: shouldn't both be loud at the same time creating mud
+        mel_rms = float(np.sqrt(np.mean(melody ** 2)))
+        harm_rms = float(np.sqrt(np.mean(harmony ** 2)))
+        if mel_rms > .005 and harm_rms > .005:
+            m_env = np.array([float(np.sqrt(np.mean(melody[i*cs:(i+1)*cs]**2))) for i in range(min(chunk_n, total//max(cs,1)))])
+            h_env = np.array([float(np.sqrt(np.mean(harmony[i*cs:(i+1)*cs]**2))) for i in range(min(chunk_n, total//max(cs,1)))])
+            if len(m_env) == len(h_env) and len(m_env) > 4:
+                both_loud = sum(1 for m, h in zip(m_env, h_env) if m > .05 and h > .05)
+                ratio = both_loud / max(len(m_env), 1)
+                if ratio < .6:
+                    bonuses.append("Melodie/Harmonie bien espaces")
+                    score += 6
+                elif ratio > .85:
+                    issues.append("Melodie + Harmonie trop superposes")
+                    score -= 5
+
+        # 3. Energy progression: should have clear verse/chorus contrast
+        master_approx = drums + bass + melody + harmony
+        n_sec = 4
+        sec_cs = max(1, total // n_sec)
+        sec_rms = [float(np.sqrt(np.mean(master_approx[i*sec_cs:(i+1)*sec_cs]**2))) for i in range(min(n_sec, total//max(sec_cs,1)))]
+        if len(sec_rms) >= 3 and max(sec_rms) > 0:
+            contrast = (max(sec_rms) - min(sec_rms)) / max(sec_rms)
+            if contrast > .3:
+                bonuses.append("Bonne progression d'energie")
+                score += 8
+            elif contrast < .1:
+                issues.append("Pas assez de contraste entre sections")
+                score -= 6
+
+        # 4. Not too empty, not too overloaded
+        active_stems = sum(1 for s in stems.values() if float(np.sqrt(np.mean(s**2))) > .005)
+        if active_stems >= 3:
+            bonuses.append(f"{active_stems} couches actives")
+            score += 4
+        elif active_stems <= 1:
+            issues.append("Trop peu de couches actives")
+            score -= 10
+
+        # 5. FX: transitions present
+        fx = stems.get('fx', np.zeros(1))
+        fx_rms = float(np.sqrt(np.mean(fx ** 2)))
+        if fx_rms > .001:
+            bonuses.append("Transitions FX presentes")
+            score += 4
+
+        score = max(0, min(100, score))
+        return {
+            'compatibility': score,
+            'issues': issues,
+            'bonuses': bonuses,
+        }
+
+    def quality_gate(self, score_dict, compat_dict):
+        """Determine if a beat passes the quality filter. Returns (pass, reasons)."""
+        overall = score_dict.get('overall', 0)
+        compat = compat_dict.get('compatibility', 0)
+        reasons = []
+
+        if overall < 45:
+            reasons.append(f"Score global trop bas ({overall}/100)")
+        if score_dict.get('groove', 0) < 20:
+            reasons.append("Pas de groove")
+        if score_dict.get('variety', 0) < 15:
+            reasons.append("Trop repetitif")
+        if score_dict.get('energy', 0) < 15:
+            reasons.append("Pas d'evolution d'energie")
+        if score_dict.get('credibility', 0) < 25:
+            reasons.append("Pas assez d'elements trap")
+        if compat < 40:
+            reasons.append(f"Incompatibilite entre couches ({compat}/100)")
+
+        passed = len(reasons) == 0
+        return passed, reasons
+
     def save_wav(self, audio, fp):
         d = np.clip(audio * 32767, -32768, 32767).astype(np.int16)
         with wave.open(fp, 'w') as wf:

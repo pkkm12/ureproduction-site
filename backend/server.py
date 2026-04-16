@@ -713,6 +713,169 @@ async def quality_max(request: BeatGenerateRequest):
     )
 
 
+class BeatmakerHumainResponse(BaseModel):
+    beat: BeatResponse
+    candidates_tested: int
+    rejected: int
+    improvement_passes: int
+    compatibility: dict
+    workflow: List[str]
+
+
+@api_router.post("/beats/beatmaker-humain", response_model=BeatmakerHumainResponse)
+async def beatmaker_humain(request: BeatGenerateRequest):
+    """
+    MODE BEATMAKER HUMAIN: Full autonomous pipeline.
+    1. Generate 5 candidates
+    2. Score + check layer compatibility
+    3. Reject bad beats (quality gate)
+    4. Select the best surviving candidate
+    5. Auto-improve weaknesses (up to 3 passes)
+    6. Final quality check
+    7. Return the best result
+    """
+    workflow = []
+    base_seed = request.seed if request.seed else np.random.randint(0, 100000)
+    rejected_count = 0
+    max_candidates = 5
+
+    # Phase 1: Generate candidates
+    workflow.append("PHASE 1 — Generation de 5 candidats")
+    candidates = []
+    for i in range(max_candidates):
+        req = BeatGenerateRequest(
+            bpm=request.bpm, duration=min(request.duration, 120),
+            style=request.style, key=request.key, scale=request.scale,
+            seed=int(base_seed + i * 7777), mode="pro", preset=request.preset,
+            mood=request.mood,
+        )
+        beat = await generate_beat(req)
+        candidates.append(beat)
+
+    # Phase 2: Score + Layer Compatibility
+    workflow.append("PHASE 2 — Analyse et compatibilite des couches")
+    scored = []
+    for beat in candidates:
+        score = beat.info.get('score', {})
+        overall = score.get('overall', 0)
+
+        # Load stems from disk for compatibility check
+        bd = BEATS_DIR / beat.id
+        import scipy.io.wavfile as wavfile
+        stems_data = {}
+        for sn in ['drums', 'melody', 'harmony', 'bass', 'fx']:
+            sp = str(bd / f"{sn}.wav")
+            if os.path.exists(sp):
+                _, data = wavfile.read(sp)
+                stems_data[sn] = data.astype(np.float32) / 32767.0
+            else:
+                stems_data[sn] = np.zeros(1, np.float32)
+
+        compat = beat_engine.check_layer_compatibility(stems_data)
+        beat.info['compatibility'] = compat
+        combined = int(overall * .7 + compat['compatibility'] * .3)
+        scored.append((combined, beat, compat))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    for comb, b, compat in scored:
+        workflow.append(f"  Candidat {b.id[:8]}: score={b.info['score']['overall']}/100, compat={compat['compatibility']}/100, combine={comb}")
+
+    # Phase 3: Quality Gate — reject bad candidates
+    workflow.append("PHASE 3 — Filtre qualite (rejet des beats insuffisants)")
+    survivors = []
+    for comb, beat, compat in scored:
+        passed, reasons = beat_engine.quality_gate(beat.info.get('score', {}), compat)
+        if passed:
+            survivors.append((comb, beat, compat))
+        else:
+            rejected_count += 1
+            workflow.append(f"  REJETE {beat.id[:8]}: {', '.join(reasons)}")
+            try:
+                await delete_beat(beat.id)
+            except Exception:
+                pass
+
+    # If all rejected, keep the best anyway
+    if not survivors:
+        workflow.append("  Tous rejetes — on garde le meilleur candidat")
+        survivors = [scored[0]]
+
+    workflow.append(f"  {len(survivors)} survivants sur {max_candidates}")
+
+    # Phase 4: Select the best
+    best_combined, best, best_compat = survivors[0]
+    best_score = best.info.get('score', {}).get('overall', 0)
+    workflow.append(f"PHASE 4 — Selection: {best.id[:8]} (score={best_score}, compat={best_compat['compatibility']})")
+
+    # Clean losing survivors
+    for _, b, _ in survivors[1:]:
+        try:
+            await delete_beat(b.id)
+        except Exception:
+            pass
+
+    # Phase 5: Auto-improve weaknesses (up to 3 passes)
+    workflow.append("PHASE 5 — Amelioration des faiblesses")
+    passes = 0
+    current_id = best.id
+    for p in range(3):
+        # Identify weaknesses
+        score = best.info.get('score', {})
+        weaknesses = []
+        if score.get('groove', 0) < 40:
+            weaknesses.append("groove")
+        if score.get('variety', 0) < 30:
+            weaknesses.append("variete")
+        if score.get('energy', 0) < 30:
+            weaknesses.append("energie")
+        if score.get('bounce', 0) < 30:
+            weaknesses.append("bounce")
+        if score.get('musicality', 0) < 40:
+            weaknesses.append("musicalite")
+
+        if not weaknesses and p > 0:
+            workflow.append(f"  Passe {p+1}: Aucune faiblesse detectee, arret")
+            break
+
+        workflow.append(f"  Passe {p+1}: Faiblesses = {', '.join(weaknesses) if weaknesses else 'mineures'}")
+        try:
+            improved = await improve_beat(current_id)
+            new_score = improved.info.get('score', {}).get('overall', 0)
+            if new_score > best_score:
+                best = improved
+                best_score = new_score
+                current_id = improved.id
+                passes += 1
+                workflow.append(f"    Ameliore: {new_score}/100")
+            else:
+                workflow.append(f"    Pas d'amelioration ({new_score} vs {best_score})")
+                break
+        except Exception:
+            workflow.append("    Erreur amelioration")
+            break
+
+    # Phase 6: Final quality check
+    workflow.append("PHASE 6 — Verification finale")
+    final_score = best.info.get('score', {})
+    final_compat = best.info.get('compatibility', best_compat)
+    passed, reasons = beat_engine.quality_gate(final_score, final_compat)
+    if passed:
+        workflow.append(f"  VALIDE — Score final: {final_score.get('overall', 0)}/100")
+    else:
+        workflow.append(f"  ATTENTION — {', '.join(reasons)} (exporte quand meme)")
+
+    workflow.append(f"RESULTAT: {final_score.get('overall', 0)}/100 | {rejected_count} rejetes | {passes} ameliorations")
+
+    return BeatmakerHumainResponse(
+        beat=best,
+        candidates_tested=max_candidates,
+        rejected=rejected_count,
+        improvement_passes=passes,
+        compatibility=final_compat if isinstance(final_compat, dict) else {},
+        workflow=workflow,
+    )
+
+
 @api_router.post("/beats/{beat_id}/improve", response_model=BeatResponse)
 async def improve_beat(beat_id: str):
     """Use AI to analyze and improve a beat."""

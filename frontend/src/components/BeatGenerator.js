@@ -166,7 +166,9 @@ export default function BeatGenerator() {
   const [bestId, setBestId] = useState(null);
   const [isImproving, setIsImproving] = useState(false);
   const [isQualityMax, setIsQualityMax] = useState(false);
+  const [isBeatmakerMode, setIsBeatmakerMode] = useState(false);
   const [qualityWorkflow, setQualityWorkflow] = useState(null);
+  const [compatInfo, setCompatInfo] = useState(null);
   const [regenPart, setRegenPart] = useState(null); // which part is regenerating
   const [kits, setKits] = useState([]);
   const [kitName, setKitName] = useState("");
@@ -292,7 +294,7 @@ export default function BeatGenerator() {
   };
 
   const handleQualityMax = async () => {
-    setIsQualityMax(true); setIsGenerating(true); setProgress(0); setMultiBeats(null); setQualityWorkflow(null);
+    setIsQualityMax(true); setIsGenerating(true); setProgress(0); setMultiBeats(null); setQualityWorkflow(null); setCompatInfo(null);
     if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
     try {
       const body = { bpm, duration: Math.min(duration, 120), style, key: musKey, scale, mode: "pro" };
@@ -307,6 +309,25 @@ export default function BeatGenerator() {
       fetchBeats();
     } catch (e) { toast.error("Erreur Qualite Max"); }
     finally { setIsQualityMax(false); setIsGenerating(false); }
+  };
+
+  const handleBeatmakerHumain = async () => {
+    setIsBeatmakerMode(true); setIsGenerating(true); setProgress(0); setMultiBeats(null); setQualityWorkflow(null); setCompatInfo(null);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const body = { bpm, duration: Math.min(duration, 120), style, key: musKey, scale, mode: "pro" };
+      if (seed) body.seed = parseInt(seed, 10) || undefined;
+      if (preset && preset !== "none") body.preset = preset;
+      if (mood && mood !== "auto") body.mood = mood;
+      const r = await axios.post(`${API}/beats/beatmaker-humain`, body, { timeout: 600000 });
+      setCurrentBeat(r.data.beat);
+      setQualityWorkflow(r.data.workflow);
+      setCompatInfo(r.data.compatibility);
+      const score = r.data.beat.info?.score?.overall || 0;
+      toast.success(`BEATMAKER HUMAIN: ${score}/100 | ${r.data.rejected} rejetes | ${r.data.improvement_passes} ameliorations`);
+      fetchBeats();
+    } catch (e) { toast.error("Erreur Mode Beatmaker"); }
+    finally { setIsBeatmakerMode(false); setIsGenerating(false); }
   };
 
   const handleRegenPart = async (part) => {
@@ -551,6 +572,11 @@ export default function BeatGenerator() {
               className={`w-full h-10 rounded-sm font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all border active:scale-[0.98] ${isQualityMax ? "animate-pulse bg-[#F59E0B]/20 border-[#F59E0B]/50 text-[#F59E0B]" : "bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#F59E0B] hover:bg-[#F59E0B]/20 disabled:opacity-40"}`}>
               {isQualityMax ? <><Loader2 className="w-4 h-4 animate-spin" />ANALYSE EN COURS...</> : <><Crown className="w-4 h-4" />QUALITE MAX</>}
             </button>
+            {/* BEATMAKER HUMAIN */}
+            <button data-testid="beatmaker-humain-button" onClick={handleBeatmakerHumain} disabled={isGenerating || isImproving || isBeatmakerMode}
+              className={`w-full h-12 rounded-sm font-mono text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all border active:scale-[0.98] ${isBeatmakerMode ? "animate-pulse bg-[#F94144]/20 border-[#F94144]/50 text-[#F94144]" : "bg-gradient-to-r from-[#F94144]/15 to-[#F59E0B]/15 border-[#F94144]/40 text-white hover:border-[#F94144]/60 disabled:opacity-40"}`}>
+              {isBeatmakerMode ? <><Loader2 className="w-4 h-4 animate-spin" />BEATMAKER EN ACTION...</> : <><Zap className="w-4 h-4 text-[#F94144]" />MODE BEATMAKER HUMAIN</>}
+            </button>
             <div className="flex gap-2">
               <Tooltip><TooltipTrigger asChild>
                 <button data-testid="improve-button" onClick={handleImprove} disabled={isGenerating || isImproving || !currentBeat}
@@ -625,15 +651,31 @@ export default function BeatGenerator() {
               </div>
             )}
 
-            {/* Quality Max workflow */}
+            {/* Quality Max / Beatmaker workflow */}
             {qualityWorkflow && (
               <div data-testid="quality-workflow" className="control-panel rounded-sm p-3">
-                <span className="font-mono text-[9px] tracking-wider uppercase text-[#F59E0B] block mb-2">WORKFLOW QUALITE MAX</span>
-                <div className="space-y-0.5">
+                <span className="font-mono text-[9px] tracking-wider uppercase text-[#F59E0B] block mb-2">WORKFLOW IA</span>
+                <div className="space-y-0.5 max-h-40 overflow-y-auto">
                   {qualityWorkflow.map((step, i) => (
-                    <p key={i} className={`font-mono text-[7px] ${step.startsWith('Phase') ? 'text-[#F59E0B]' : step.includes('Resultat') ? 'text-[#10B981] font-bold' : 'text-[#8A8A93]'}`}>{step}</p>
+                    <p key={i} className={`font-mono text-[7px] ${step.startsWith('PHASE') ? 'text-[#F59E0B] font-bold' : step.includes('RESULTAT') ? 'text-[#10B981] font-bold text-[8px]' : step.includes('REJETE') ? 'text-[#F94144]' : step.includes('VALIDE') ? 'text-[#10B981]' : 'text-[#8A8A93]'}`}>{step}</p>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Compatibility */}
+            {compatInfo && (
+              <div data-testid="compat-panel" className="control-panel rounded-sm p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-mono text-[9px] tracking-wider uppercase text-[#4361EE]">COMPATIBILITE COUCHES</span>
+                  <span className={`font-mono text-[10px] font-bold ${compatInfo.compatibility >= 70 ? 'text-[#10B981]' : compatInfo.compatibility >= 50 ? 'text-[#F59E0B]' : 'text-[#F94144]'}`}>{compatInfo.compatibility}/100</span>
+                </div>
+                {compatInfo.bonuses?.map((b, i) => (
+                  <p key={`b${i}`} className="font-mono text-[7px] text-[#10B981]">+ {b}</p>
+                ))}
+                {compatInfo.issues?.map((iss, i) => (
+                  <p key={`i${i}`} className="font-mono text-[7px] text-[#F94144]">- {iss}</p>
+                ))}
               </div>
             )}
 
