@@ -1524,6 +1524,93 @@ class TrapBeatEngine:
         passed = len(reasons) == 0
         return passed, reasons
 
+    def taste_score(self, master, stems, score_dict):
+        """Advanced 'taste' scoring — penalizes mediocrity, rewards distinctiveness."""
+        total = max(len(master), 1)
+        taste = 50  # Start neutral
+        reasons = []
+
+        # 1. Penalize overloaded beats (too many stems too loud)
+        loud_stems = sum(1 for a in stems.values() if float(np.sqrt(np.mean(a**2))) > .08)
+        if loud_stems >= 5:
+            taste -= 10
+            reasons.append("Trop charge")
+        elif loud_stems <= 2:
+            taste += 5
+            reasons.append("Epure")
+
+        # 2. Penalize monotony (low variety = predictable)
+        if score_dict.get('variety', 0) < 25:
+            taste -= 15
+            reasons.append("Trop previsible")
+        elif score_dict.get('variety', 0) > 60:
+            taste += 10
+            reasons.append("Bonne evolution")
+
+        # 3. Reward strong moments (high energy contrast)
+        n_chunks = 8
+        cs = max(1, total // n_chunks)
+        rms_chunks = [float(np.sqrt(np.mean(master[i*cs:(i+1)*cs]**2))) for i in range(n_chunks)]
+        if rms_chunks and max(rms_chunks) > 0:
+            contrast = (max(rms_chunks) - min(rms_chunks)) / max(rms_chunks)
+            has_silence = any(r < .005 for r in rms_chunks)
+            if contrast > .5 or has_silence:
+                taste += 15
+                reasons.append("Moments forts")
+            elif contrast < .15:
+                taste -= 12
+                reasons.append("Pas de moment fort")
+
+        # 4. Penalize weak groove
+        if score_dict.get('groove', 0) < 30:
+            taste -= 10
+            reasons.append("Groove faible")
+        elif score_dict.get('groove', 0) > 60:
+            taste += 8
+            reasons.append("Bon groove")
+
+        # 5. Reward musical identity (high musicality = distinctive melody)
+        if score_dict.get('musicality', 0) > 70:
+            taste += 10
+            reasons.append("Identite melodique forte")
+        elif score_dict.get('musicality', 0) < 30:
+            taste -= 8
+            reasons.append("Melodie generique")
+
+        # 6. Penalize bad bounce (kick/808 not working together)
+        if score_dict.get('bounce', 0) < 25:
+            taste -= 8
+            reasons.append("Bounce faible")
+
+        # 7. Reward good structure (arc narratif)
+        if score_dict.get('structure', 0) >= 80:
+            taste += 8
+            reasons.append("Bonne structure")
+
+        taste = max(0, min(100, taste))
+        return taste, reasons
+
+    def elite_quality_gate(self, score_dict, compat_dict, taste, threshold=60):
+        """Strict quality gate for ELITE mode."""
+        overall = score_dict.get('overall', 0)
+        compat = compat_dict.get('compatibility', 0)
+        reasons = []
+
+        if overall < threshold:
+            reasons.append(f"Score {overall} < {threshold}")
+        if taste < 50:
+            reasons.append(f"Taste {taste} < 50")
+        if score_dict.get('groove', 0) < 30:
+            reasons.append("Groove insuffisant")
+        if score_dict.get('variety', 0) < 20:
+            reasons.append("Trop repetitif")
+        if score_dict.get('energy', 0) < 25:
+            reasons.append("Pas d'evolution")
+        if compat < 50:
+            reasons.append(f"Compatibilite {compat} < 50")
+
+        return len(reasons) == 0, reasons
+
     def save_wav(self, audio, fp):
         d = np.clip(audio * 32767, -32768, 32767).astype(np.int16)
         with wave.open(fp, 'w') as wf:

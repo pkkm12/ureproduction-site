@@ -169,6 +169,7 @@ export default function BeatGenerator() {
   const [isImproving, setIsImproving] = useState(false);
   const [isQualityMax, setIsQualityMax] = useState(false);
   const [isBeatmakerMode, setIsBeatmakerMode] = useState(false);
+  const [isEliteMode, setIsEliteMode] = useState(false);
   const [qualityWorkflow, setQualityWorkflow] = useState(null);
   const [compatInfo, setCompatInfo] = useState(null);
   const [regenPart, setRegenPart] = useState(null); // which part is regenerating
@@ -338,6 +339,27 @@ export default function BeatGenerator() {
       fetchBeats();
     } catch (e) { toast.error("Erreur Mode Beatmaker"); }
     finally { setIsBeatmakerMode(false); setIsGenerating(false); }
+  };
+
+  const handleElite = async () => {
+    setIsEliteMode(true); setIsGenerating(true); setProgress(0); setMultiBeats(null); setQualityWorkflow(null); setCompatInfo(null);
+    if (audioRef.current) { audioRef.current.pause(); setIsPlaying(false); }
+    try {
+      const body = { bpm, duration: Math.min(duration, 120), style, key: musKey, scale, mode: "pro" };
+      if (seed) body.seed = parseInt(seed, 10) || undefined;
+      if (preset && preset !== "none") body.preset = preset;
+      if (mood && mood !== "auto") body.mood = mood;
+      if (impactMode) body.impact = true;
+      body.signature = true;
+      const r = await axios.post(`${API}/beats/elite`, body, { timeout: 900000 });
+      setCurrentBeat(r.data.beat);
+      setQualityWorkflow(r.data.workflow);
+      setCompatInfo(r.data.compatibility);
+      const score = r.data.beat.info?.score?.overall || 0;
+      toast.success(`ELITE: ${score}/100 | Taste ${r.data.taste_score}/100 | ${r.data.total_generated} generes, ${r.data.total_rejected} rejetes`);
+      fetchBeats();
+    } catch (e) { toast.error("Erreur Mode Elite"); }
+    finally { setIsEliteMode(false); setIsGenerating(false); }
   };
 
   const handleRegenPart = async (part) => {
@@ -594,6 +616,11 @@ export default function BeatGenerator() {
             <button data-testid="beatmaker-humain-button" onClick={handleBeatmakerHumain} disabled={isGenerating || isImproving || isBeatmakerMode}
               className={`w-full h-12 rounded-sm font-mono text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all border active:scale-[0.98] ${isBeatmakerMode ? "animate-pulse bg-[#F94144]/20 border-[#F94144]/50 text-[#F94144]" : "bg-gradient-to-r from-[#F94144]/15 to-[#F59E0B]/15 border-[#F94144]/40 text-white hover:border-[#F94144]/60 disabled:opacity-40"}`}>
               {isBeatmakerMode ? <><Loader2 className="w-4 h-4 animate-spin" />BEATMAKER EN ACTION...</> : <><Zap className="w-4 h-4 text-[#F94144]" />MODE BEATMAKER HUMAIN</>}
+            </button>
+            {/* ELITE */}
+            <button data-testid="elite-button" onClick={handleElite} disabled={isGenerating || isImproving || isEliteMode}
+              className={`w-full h-12 rounded-sm font-mono text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all border active:scale-[0.98] ${isEliteMode ? "animate-pulse bg-[#F59E0B]/20 border-[#F59E0B] text-[#F59E0B]" : "bg-gradient-to-r from-[#F59E0B]/10 via-[#F94144]/10 to-[#8B5CF6]/10 border-[#F59E0B]/40 text-[#F59E0B] hover:border-[#F59E0B]/60 disabled:opacity-40"}`}>
+              {isEliteMode ? <><Loader2 className="w-4 h-4 animate-spin" />ELITE EN COURS (2-4 min)...</> : <><Crown className="w-4 h-4" />MODE ELITE</>}
             </button>
             <div className="flex gap-2">
               <Tooltip><TooltipTrigger asChild>

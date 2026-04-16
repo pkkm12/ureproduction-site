@@ -880,6 +880,176 @@ async def beatmaker_humain(request: BeatGenerateRequest):
     )
 
 
+class EliteResponse(BaseModel):
+    beat: BeatResponse
+    total_generated: int
+    total_rejected: int
+    improvement_passes: int
+    taste_score: int
+    taste_reasons: List[str]
+    compatibility: dict
+    workflow: List[str]
+
+
+@api_router.post("/beats/elite", response_model=EliteResponse)
+async def elite_mode(request: BeatGenerateRequest):
+    """
+    MODE ELITE: Extreme selection pipeline. Generates many, keeps only the best.
+    Round 1: 8 beats → keep top 2
+    Round 2: 4 variants of each top 2 (8 more) → keep THE best
+    Improve: 2 passes
+    Result: 1 exceptional beat
+    """
+    workflow = []
+    base_seed = request.seed if request.seed else np.random.randint(0, 100000)
+    total_gen = 0
+    total_rejected = 0
+
+    def _make_req(seed_val):
+        return BeatGenerateRequest(
+            bpm=request.bpm, duration=min(request.duration, 120),
+            style=request.style, key=request.key, scale=request.scale,
+            seed=int(seed_val), mode="pro", preset=request.preset,
+            mood=request.mood, impact=request.impact, signature=True,
+        )
+
+    async def _score_beat(beat):
+        """Score a beat with full analysis: score + compat + taste."""
+        bd = BEATS_DIR / beat.id
+        import scipy.io.wavfile as wavfile
+        stems_data = {}
+        for sn in ['drums', 'melody', 'harmony', 'bass', 'fx']:
+            sp = str(bd / f"{sn}.wav")
+            if os.path.exists(sp):
+                _, data = wavfile.read(sp)
+                stems_data[sn] = data.astype(np.float32) / 32767.0
+            else:
+                stems_data[sn] = np.zeros(1, np.float32)
+        master_path = str(bd / "master.wav")
+        if os.path.exists(master_path):
+            _, master_data = wavfile.read(master_path)
+            master = master_data.astype(np.float32) / 32767.0
+        else:
+            master = np.zeros(1, np.float32)
+        compat = beat_engine.check_layer_compatibility(stems_data)
+        score = beat.info.get('score', {})
+        taste, taste_reasons = beat_engine.taste_score(master, stems_data, score)
+        overall = score.get('overall', 0)
+        combined = int(overall * .4 + compat['compatibility'] * .2 + taste * .4)
+        return combined, score, compat, taste, taste_reasons
+
+    # ── ROUND 1: Generate 8 candidates ──
+    workflow.append("ROUND 1 — Generation de 8 candidats")
+    r1_candidates = []
+    for i in range(8):
+        beat = await generate_beat(_make_req(base_seed + i * 3333))
+        total_gen += 1
+        combined, score, compat, taste, t_reasons = await _score_beat(beat)
+        r1_candidates.append((combined, beat, score, compat, taste, t_reasons))
+
+    r1_candidates.sort(key=lambda x: x[0], reverse=True)
+    for c, b, sc, cp, ts, _ in r1_candidates:
+        workflow.append(f"  {b.id[:8]}: combined={c} (score={sc.get('overall',0)}, compat={cp['compatibility']}, taste={ts})")
+
+    # Keep top 2 (25%)
+    top2 = r1_candidates[:2]
+    for _, b, _, _, _, _ in r1_candidates[2:]:
+        total_rejected += 1
+        try:
+            await delete_beat(b.id)
+        except Exception:
+            pass
+    workflow.append(f"  FILTRE: garde {len(top2)}/8 (top 25%)")
+
+    # ── ROUND 2: 4 variants of each top 2 = 8 more ──
+    workflow.append("ROUND 2 — 8 variantes des 2 meilleurs")
+    r2_candidates = list(top2)  # Include originals
+    for rank, (_, orig_beat, _, _, _, _) in enumerate(top2):
+        orig_seed = orig_beat.info.get('seed', base_seed) or base_seed
+        for v in range(4):
+            variant_seed = int(orig_seed + (v + 1) * 1111 + rank * 7000)
+            beat = await generate_beat(_make_req(variant_seed))
+            total_gen += 1
+            combined, score, compat, taste, t_reasons = await _score_beat(beat)
+            r2_candidates.append((combined, beat, score, compat, taste, t_reasons))
+
+    r2_candidates.sort(key=lambda x: x[0], reverse=True)
+    for c, b, sc, cp, ts, _ in r2_candidates[:5]:
+        workflow.append(f"  {b.id[:8]}: combined={c} (score={sc.get('overall',0)}, taste={ts})")
+
+    # Keep THE best
+    best_combined, best, best_score, best_compat, best_taste, best_taste_reasons = r2_candidates[0]
+    for _, b, _, _, _, _ in r2_candidates[1:]:
+        total_rejected += 1
+        try:
+            await delete_beat(b.id)
+        except Exception:
+            pass
+    workflow.append(f"  SELECTION FINALE: {best.id[:8]} combined={best_combined}")
+
+    # ── IMPROVE: 2 passes ──
+    workflow.append("AMELIORATION — 2 passes IA")
+    passes = 0
+    current_id = best.id
+    current_score = best_score.get('overall', 0)
+    for p in range(2):
+        try:
+            improved = await improve_beat(current_id)
+            new_s = improved.info.get('score', {}).get('overall', 0)
+            if new_s > current_score:
+                best = improved
+                current_score = new_s
+                current_id = improved.id
+                passes += 1
+                workflow.append(f"  Passe {p+1}: {current_score}/100")
+            else:
+                workflow.append(f"  Passe {p+1}: pas d'amelioration ({new_s} vs {current_score})")
+                break
+        except Exception:
+            workflow.append(f"  Passe {p+1}: erreur")
+            break
+
+    # Re-score final beat
+    final_combined, final_score, final_compat, final_taste, final_taste_reasons = await _score_beat(best)
+
+    # ── ELITE QUALITY GATE ──
+    workflow.append("FILTRE ELITE — Verification stricte")
+    passed, gate_reasons = beat_engine.elite_quality_gate(final_score, final_compat, final_taste, threshold=55)
+    if passed:
+        workflow.append(f"  ELITE VALIDE — score={final_score.get('overall',0)} taste={final_taste}")
+    else:
+        workflow.append(f"  ATTENTION — {', '.join(gate_reasons)}")
+
+    # ── MEMORY: save best beat characteristics ──
+    memory_doc = {
+        "beat_id": best.id,
+        "score": final_score,
+        "taste": final_taste,
+        "taste_reasons": final_taste_reasons,
+        "compatibility": final_compat.get('compatibility', 0),
+        "bpm": request.bpm, "mood": request.mood or "auto",
+        "style": request.style, "key": request.key,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        await db.elite_memory.insert_one(memory_doc)
+    except Exception:
+        pass
+
+    workflow.append(f"RESULTAT ELITE: {final_score.get('overall',0)}/100 | taste={final_taste} | {total_gen} generes | {total_rejected} rejetes | {passes} ameliorations")
+
+    return EliteResponse(
+        beat=best,
+        total_generated=total_gen,
+        total_rejected=total_rejected,
+        improvement_passes=passes,
+        taste_score=final_taste,
+        taste_reasons=final_taste_reasons,
+        compatibility=final_compat,
+        workflow=workflow,
+    )
+
+
 @api_router.post("/beats/{beat_id}/improve", response_model=BeatResponse)
 async def improve_beat(beat_id: str):
     """Use AI to analyze and improve a beat."""
