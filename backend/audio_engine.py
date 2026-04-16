@@ -1,7 +1,7 @@
 """
-Trap Studio Pro — Industry-Level Audio Engine v5
-Mood system, motif-based melodies, intelligent 808, pro drums,
-auto-mix, dynamic arrangement, bridge sections, advanced scoring.
+BeatmakerKiller — Industry-Level Audio Engine v6
+Signature motif system, organic groove, deep section variations,
+mood system, intelligent 808, pro drums, auto-mix.
 """
 import numpy as np
 from scipy import signal
@@ -386,52 +386,80 @@ class TrapBeatEngine:
             return val
         return val
 
-    # ── HUMANIZED PLACEMENT ──
-    def _place_human(self, samp, pat, sd, tot, humanize_ms=0, swing=0.12):
+    # ── HUMANIZED PLACEMENT (ORGANIC POCKET FEEL) ──
+    def _place_human(self, samp, pat, sd, tot, humanize_ms=0, swing=0.12, pocket='center'):
+        """Place samples with organic humanization.
+        pocket: 'push' (ahead of beat), 'lay' (behind beat), 'center' (on beat)
+        """
         a = np.zeros(tot, np.float32)
+        # Pocket offset in ms: push=-2ms, lay=+3ms, center=0
+        pocket_ms = {'push': -2.0, 'lay': 3.0, 'center': 0.0}.get(pocket, 0.0)
+        # Build a velocity curve: natural breathing pattern over 4 bars (64 steps)
+        vel_curve = np.array([1.0 + .06 * np.sin(2 * np.pi * i / 64) for i in range(max(len(pat), 1))])
+
         for s in range(len(pat)):
             v = pat[s]
-            if v <= 0: continue
+            if v <= 0:
+                continue
             pos = int(s * sd * self.sr)
+            # Swing: off-beats pushed forward
             if swing > 0 and s % 2 == 1:
                 pos += int(swing * sd * self.sr)
+            # Pocket feel: consistent instrument offset
+            pos += int(pocket_ms * self.sr / 1000)
+            # Humanize: non-uniform — bigger variations on weaker beats
             if humanize_ms > 0:
-                pos = max(0, pos + int(np.random.uniform(-humanize_ms, humanize_ms) * self.sr / 1000))
-            if pos >= tot: break
-            vel_var = 1.0 + np.random.uniform(-.05, .05)
+                beat_strength = 1.0 if s % 4 == 0 else (0.7 if s % 2 == 0 else 0.4)
+                max_drift = humanize_ms * (1.5 - beat_strength)
+                pos = max(0, pos + int(np.random.uniform(-max_drift, max_drift) * self.sr / 1000))
+            if pos >= tot:
+                break
+            # Organic velocity: curve + small random
+            vel_var = vel_curve[s % len(vel_curve)] + np.random.uniform(-.03, .03)
             buf = samp * v * vel_var
             end = min(pos + len(buf), tot)
             a[pos:end] += buf[:end - pos]
         return a
 
-    # ── HI-HAT WITH ROLLS ──
+    # ── HI-HAT WITH ROLLS (ORGANIC GROOVE) ──
     def _place_hh_pro(self, samp, pat, sd, tot, swing=0.12):
         a = np.zeros(tot, np.float32)
+        # Organic velocity wave: makes hats "breathe"
+        breath = np.array([1.0 + .08 * np.sin(2 * np.pi * i / 32 + .3) for i in range(max(len(pat), 1))])
         for s in range(len(pat)):
             v = pat[s]
-            if v == 0: continue
+            if v == 0:
+                continue
             base_pos = int(s * sd * self.sr)
             if swing > 0 and s % 2 == 1:
                 base_pos += int(swing * sd * self.sr)
-            pos = max(0, base_pos + int(np.random.uniform(-3, 3) * self.sr / 1000))
-            if pos >= tot: break
-            vel_var = 1.0 + np.random.uniform(-.06, .06)
+            # Organic timing: slightly different drift per beat position
+            drift_range = 2.0 if s % 4 == 0 else 4.0  # Downbeats more precise
+            pos = max(0, base_pos + int(np.random.uniform(-drift_range, drift_range) * self.sr / 1000))
+            if pos >= tot:
+                break
+            vel_var = breath[s % len(breath)] + np.random.uniform(-.04, .04)
             if v > 0:
                 buf = samp * v * vel_var
                 end = min(pos + len(buf), tot)
                 a[pos:end] += buf[:end - pos]
             else:
                 rv = abs(v)
-                if rv > .9: roll_count = 4
-                elif rv > .7: roll_count = 3
-                else: roll_count = 2
+                if rv > .9:
+                    roll_count = 4
+                elif rv > .7:
+                    roll_count = 3
+                else:
+                    roll_count = 2
                 rd = sd / roll_count
                 for r in range(roll_count):
                     rp = pos + int(r * rd * self.sr)
-                    vv = rv * (.35 + .65 * (r / max(roll_count - 1, 1))) * vel_var
+                    # Crescendo rolls: build toward the end
+                    vv = rv * (.25 + .75 * (r / max(roll_count - 1, 1))) * vel_var
                     buf = samp * vv
                     end = min(rp + len(buf), tot)
-                    if rp < tot: a[rp:end] += buf[:end - rp]
+                    if rp < tot:
+                        a[rp:end] += buf[:end - rp]
         return a
 
     # ── 808 WITH GLIDES ──
@@ -648,85 +676,186 @@ class TrapBeatEngine:
                     if last_hit > 0: ns[off+last_hit] = neighbor
         return ns
 
-    # ── MELODY (MOTIF-BASED, MOOD-AWARE) ──
-    def _melody_notes(self, root, sc, mood_cfg, mood_name, sec, bars, ai_mel=None):
-        total = bars * 16; ns = np.zeros(total, np.int32)
-        oct = mood_cfg['oct']; mr = root + (oct - 4) * 12
+    # ── MELODY — SIGNATURE MOTIF SYSTEM ──
+    def _build_signature_motif(self, sn, mood_name, mood_cfg):
+        """Create a 4-8 note signature motif that defines the beat's identity."""
+        mid = len(sn) // 2
+        motifs = MELODY_MOTIFS.get(mood_name, MELODY_MOTIFS['dark'])
+        template = motifs[np.random.randint(0, len(motifs))]
+
+        # Extract core notes from template (the "hook")
+        core = []
+        for step, deg in template:
+            idx = max(0, min(mid + deg, len(sn) - 1))
+            core.append(sn[idx])
+        # Keep only 4-6 unique notes for a memorable motif
+        seen = []
+        sig = []
+        for n in core:
+            if n not in seen:
+                sig.append(n)
+                seen.append(n)
+            if len(sig) >= 6:
+                break
+        if len(sig) < 3:
+            for i in range(-1, 3):
+                idx = max(0, min(mid + i, len(sn) - 1))
+                if sn[idx] not in sig:
+                    sig.append(sn[idx])
+        return sig
+
+    def _evolve_motif(self, sig, sn, transform):
+        """Transform signature motif for different sections."""
+        if transform == 'octave_up':
+            return [n + 12 if n + 12 <= 127 else n for n in sig]
+        if transform == 'invert':
+            pivot = sig[0] if sig else 60
+            return [pivot - (n - pivot) for n in sig]
+        if transform == 'simplify':
+            return sig[:3]  # Just first 3 notes
+        if transform == 'extend':
+            ext = list(sig)
+            for n in sig[:3]:
+                neighbor = n + 2 if n + 2 in sn else n - 2
+                if neighbor in sn:
+                    ext.append(neighbor)
+            return ext
+        if transform == 'transpose_up':
+            return [sn[min(sn.index(n) + 2, len(sn) - 1)] if n in sn else n for n in sig]
+        return sig
+
+    def _melody_notes(self, root, sc, mood_cfg, mood_name, sec, bars, ai_mel=None, signature=None):
+        total = bars * 16
+        ns = np.zeros(total, np.int32)
+        oct = mood_cfg['oct']
+        mr = root + (oct - 4) * 12
         sn = scale_notes(mr, sc, 2)
-        if not sn: return ns
+        if not sn:
+            return ns, signature
         ivs = SCALES.get(sc, SCALES['minor'])
         mel_density = mood_cfg['mel_density']
-        # Select motif
-        motifs = MELODY_MOTIFS.get(mood_name, MELODY_MOTIFS['dark'])
+
+        # Build or reuse signature motif
+        if signature is None:
+            signature = self._build_signature_motif(sn, mood_name, mood_cfg)
+
         if ai_mel is not None:
-            # AI-provided melody
             phrase = []
             for deg in ai_mel:
-                if deg >= 0: phrase.append(mr + ivs[deg % len(ivs)])
-                else: phrase.append(0)
-            while len(phrase) < 32: phrase.append(0)
+                if deg >= 0:
+                    phrase.append(mr + ivs[deg % len(ivs)])
+                else:
+                    phrase.append(0)
+            while len(phrase) < 32:
+                phrase.append(0)
         else:
-            mid = len(sn) // 2
-            motif_idx = np.random.randint(0, len(motifs))
-            motif = motifs[motif_idx]
+            # Build phrase from signature motif per section
             phrase = [0] * 32
-            for step, deg_offset in motif:
-                if step < 32:
-                    target_idx = max(0, min(mid + deg_offset, len(sn) - 1))
-                    phrase[step] = sn[target_idx]
-            # Density gating for verse (remove some notes)
             if sec == 'verse':
-                for i in range(len(phrase)):
-                    if phrase[i] > 0 and np.random.random() > mel_density + .15:
-                        phrase[i] = 0
-        # Tile across bars with variations
+                sig = signature
+            elif sec in ('chorus', 'drop'):
+                sig = self._evolve_motif(signature, sn, 'octave_up')
+            elif sec == 'bridge':
+                sig = self._evolve_motif(signature, sn, 'invert')
+            elif sec == 'intro':
+                sig = self._evolve_motif(signature, sn, 'simplify')
+            elif sec == 'outro':
+                sig = self._evolve_motif(signature, sn, 'simplify')
+            else:
+                sig = signature
+
+            # Place signature notes as the hook
+            motifs = MELODY_MOTIFS.get(mood_name, MELODY_MOTIFS['dark'])
+            template = motifs[np.random.randint(0, len(motifs))]
+            for i, (step, _) in enumerate(template):
+                if step < 32 and i < len(sig):
+                    phrase[step] = sig[i % len(sig)]
+
+            # Add passing tones and anticipations (not "scolaire")
+            for i in range(1, 31):
+                if phrase[i] == 0 and phrase[i - 1] > 0 and phrase[i + 1] > 0:
+                    # Passing tone between two notes
+                    if np.random.random() < .35:
+                        prev_idx = sn.index(phrase[i - 1]) if phrase[i - 1] in sn else len(sn) // 2
+                        next_idx = sn.index(phrase[i + 1]) if phrase[i + 1] in sn else prev_idx
+                        mid_idx = (prev_idx + next_idx) // 2
+                        phrase[i] = sn[max(0, min(mid_idx, len(sn) - 1))]
+            # Anticipation: shift some notes 1 step earlier
+            for i in range(31, 1, -1):
+                if phrase[i] > 0 and phrase[i - 1] == 0 and np.random.random() < .2:
+                    phrase[i - 1] = phrase[i]
+                    phrase[i] = 0
+
+        # Tile across bars with DEEP variations per section
         for bar in range(bars):
             off = bar * 16
-            if not self._should_play('melody', sec, bar, bars): continue
-            if sec == 'intro':
-                for s in range(16):
-                    if s % 8 == 0:
-                        src = (bar % 2) * 16 + s
-                        if phrase[src % len(phrase)] > 0: ns[off+s] = phrase[src % len(phrase)]
+            if not self._should_play('melody', sec, bar, bars):
                 continue
+
+            if sec == 'intro':
+                # Sparse: only signature notes on strong beats, building
+                density_factor = min(1.0, (bar + 1) / max(bars, 1))
+                for s in range(16):
+                    src = (bar % 2) * 16 + s
+                    note = phrase[src % len(phrase)]
+                    if note > 0 and (s % 4 == 0 or (s % 2 == 0 and np.random.random() < density_factor * .4)):
+                        ns[off + s] = note
+                continue
+
             if sec == 'outro':
-                keep_prob = max(.2, 1.0 - bar/max(bars,1))
+                keep_prob = max(.15, 1.0 - bar / max(bars, 1))
                 for s in range(16):
                     src = (bar % 2) * 16 + s
                     note = phrase[src % len(phrase)]
                     if note > 0 and (s % 4 == 0 or np.random.random() < keep_prob):
-                        ns[off+s] = note
+                        ns[off + s] = note
                 continue
+
             if sec == 'bridge':
-                # Simpler: only first note of each beat
+                # Half-time feel: only on beats 0, 4, 8, 12
                 for s in range(16):
                     if s % 4 == 0:
                         src = (bar % 2) * 16 + s
-                        if phrase[src % len(phrase)] > 0: ns[off+s] = phrase[src % len(phrase)]
+                        if phrase[src % len(phrase)] > 0:
+                            ns[off + s] = phrase[src % len(phrase)]
                 continue
-            # Verse / Chorus: 2-bar cycle
+
+            # Verse / Chorus / Drop: 2-bar cycle
             for s in range(16):
                 src = (bar % 2) * 16 + s
-                ns[off+s] = phrase[src % len(phrase)]
-            # Variation every 4 bars: shift up 1 scale degree
-            if bar % 4 >= 2 and ai_mel is None:
-                for s in range(16):
-                    if ns[off+s] > 0 and ns[off+s] in sn:
-                        idx = sn.index(ns[off+s])
-                        ns[off+s] = sn[min(idx + 1, len(sn) - 1)]
-            # Every 8 bars: shift down for contrast
-            if bar % 8 >= 6 and ai_mel is None:
-                for s in range(16):
-                    if ns[off+s] > 0 and ns[off+s] in sn:
-                        idx = sn.index(ns[off+s])
-                        ns[off+s] = sn[max(idx - 1, 0)]
-            # Chorus: add more density
-            if sec in ('chorus','drop') and ai_mel is None:
-                for s in range(16):
-                    if ns[off+s] == 0 and s % 2 == 0 and np.random.random() < (mel_density - .3):
-                        mid_idx = len(sn) // 2
-                        ns[off+s] = sn[max(0, min(mid_idx + np.random.randint(-2,3), len(sn)-1))]
-        return ns
+                ns[off + s] = phrase[src % len(phrase)]
+
+            # DEEP VARIATIONS (not just shift up/down)
+            if ai_mel is None:
+                # Every 4 bars: melodic development
+                cycle = bar % 8
+                if cycle == 2 or cycle == 3:
+                    # Transpose up: brighter
+                    for s in range(16):
+                        if ns[off + s] > 0 and ns[off + s] in sn:
+                            idx = sn.index(ns[off + s])
+                            ns[off + s] = sn[min(idx + 1, len(sn) - 1)]
+                elif cycle == 6 or cycle == 7:
+                    # Rhythmic variation: shift note placement
+                    for s in range(15, 0, -1):
+                        if ns[off + s] == 0 and ns[off + s - 1] > 0 and np.random.random() < .3:
+                            ns[off + s] = ns[off + s - 1]
+                            ns[off + s - 1] = 0
+
+                # Chorus: denser, more ornaments
+                if sec in ('chorus', 'drop'):
+                    for s in range(16):
+                        if ns[off + s] == 0 and s % 2 == 0 and np.random.random() < mel_density * .5:
+                            # Add ornament from signature
+                            ns[off + s] = signature[np.random.randint(0, len(signature))] if signature else 0
+
+                # Last bar of section: tension note (leading tone)
+                if bar == bars - 1 and sec in ('verse', 'chorus'):
+                    for s in [14, 15]:
+                        if ns[off + s] == 0:
+                            ns[off + s] = sn[min(len(sn) // 2 + 3, len(sn) - 1)]
+
+        return ns, signature
 
     # ── COUNTER MELODY ──
     def _counter_notes(self, root, sc, mood_cfg, mood_name, sec, bars):
@@ -996,6 +1125,9 @@ class TrapBeatEngine:
         s_openhat = self._gs('openhat'); s_perc = self._gs('perc')
         s_808 = self._gs('bass808')
 
+        # Signature motif — persists across sections
+        signature = None
+
         for sec_type, bars in structure:
             ss = int(bo * spb * self.sr); sn = int(bars * spb * self.sr)
             ai_mel = chorus_mel if sec_type in ('chorus','drop') else verse_mel
@@ -1009,7 +1141,7 @@ class TrapBeatEngine:
             oh_pat = self._oh_p(mood_cfg, sec_type, bars)
             perc_pat = self._perc_p(mood_cfg, sec_type, bars)
             bass_n = self._bass_notes(root, scale_name, mood_cfg, mood, sec_type, bars, kick_pat, ai_bas)
-            mel_n = self._melody_notes(root, scale_name, mood_cfg, mood, sec_type, bars, ai_mel)
+            mel_n, signature = self._melody_notes(root, scale_name, mood_cfg, mood, sec_type, bars, ai_mel, signature)
             ctr_n = self._counter_notes(root, scale_name, mood_cfg, mood, sec_type, bars)
             chord_n = self._chord_notes(root, scale_name, mood_cfg, sec_type, bars, ai_prog)
 
@@ -1027,10 +1159,10 @@ class TrapBeatEngine:
 
             end = min(ss + sn, tot); al = end - ss
 
-            # DRUMS
-            kick_a = self._place_human(s_kick, kick_pat, sd, sn, humanize, swing) * MIX['kick'] if s_kick is not None else np.zeros(sn, np.float32)
-            snare_a = self._place_human(s_snare, snare_pat, sd, sn, 0, swing) * MIX['snare'] if s_snare is not None else np.zeros(sn, np.float32)
-            clap_a = self._place_human(s_clap, clap_pat, sd, sn, 1, swing) * MIX['clap'] if s_clap is not None else np.zeros(sn, np.float32)
+            # DRUMS — pocket feel: kick pushes, snare lays back
+            kick_a = self._place_human(s_kick, kick_pat, sd, sn, humanize, swing, 'push') * MIX['kick'] if s_kick is not None else np.zeros(sn, np.float32)
+            snare_a = self._place_human(s_snare, snare_pat, sd, sn, 1, swing, 'lay') * MIX['snare'] if s_snare is not None else np.zeros(sn, np.float32)
+            clap_a = self._place_human(s_clap, clap_pat, sd, sn, 1, swing, 'lay') * MIX['clap'] if s_clap is not None else np.zeros(sn, np.float32)
             hh_a = self._place_hh_pro(s_hihat, hh_pat, sd, sn, swing) * MIX['hihat'] if s_hihat is not None else np.zeros(sn, np.float32)
             oh_a = self._place_human(s_openhat, oh_pat, sd, sn, 0, swing) * MIX['openhat'] if s_openhat is not None else np.zeros(sn, np.float32)
             perc_a = self._place_human(s_perc, perc_pat, sd, sn, 4, swing) * MIX['perc'] if s_perc is not None else np.zeros(sn, np.float32)
@@ -1104,6 +1236,7 @@ class TrapBeatEngine:
             'structure': [(s, b) for s, b in structure], 'total_bars': tb,
             'seed': seed, 'ai_enhanced': ai_comp is not None,
             'loaded_samples': loaded,
+            'has_signature': signature is not None and len(signature) > 0,
             'midi_tracks': ['Kick','Snare','Clap','Hi-Hat','Open Hat','Percussion',
                             '808 Bass','Melody','Counter Melody','Chords'],
         }
