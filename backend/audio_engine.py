@@ -824,52 +824,66 @@ class TrapBeatEngine:
         bar_offset = 0
         fx = self._gs('fx')
         has_fx = fx is not None
+        has_any_drums = any(name in self.samples for name in SAMPLE_REQUIRED)
+
         for i, (sec_type, bars) in enumerate(structure):
             sec_start = int(bar_offset * spb_sec * self.sr)
-            # RISER before chorus/drop
-            if sec_type in ('chorus','drop') and i > 0:
-                riser_dur = int(2 * spb_sec * self.sr)
-                riser_start = max(0, sec_start - riser_dur)
-                actual_dur = sec_start - riser_start
-                if actual_dur > 0:
-                    t = np.linspace(0, 1, actual_dur)
-                    riser = np.random.randn(actual_dur).astype(np.float32) * (t ** 2.5) * .22
-                    try:
-                        b, coeff = signal.butter(2, 3000/(self.sr/2), 'high')
-                        riser = signal.lfilter(b, coeff, riser)
-                    except: pass
-                    end = min(riser_start + actual_dur, tot)
-                    a[riser_start:end] += riser[:end - riser_start]
-                # Pre-drop silence
+
+            if sec_type in ('chorus', 'drop') and i > 0:
+                # Pre-drop volume dip (silence mask only — no sound generated)
                 silence_start = max(0, sec_start - int(sd * self.sr * 2))
                 silence_end = sec_start
                 if silence_start < tot and silence_end <= tot:
-                    silence_mask[silence_start:silence_end] *= .15  # Not full silence, just a dip
-                # Impact
-                if sec_start < tot:
-                    impact_dur = int(.2 * self.sr)
-                    t_imp = np.linspace(0, .2, impact_dur)
-                    boom = np.sin(2*np.pi*45*t_imp) * np.exp(-t_imp * 12) * .5
-                    burst = np.random.randn(impact_dur) * np.exp(-t_imp * 25) * .18
-                    impact = (boom + burst).astype(np.float32)
-                    end = min(sec_start + impact_dur, tot)
-                    a[sec_start:end] += impact[:end - sec_start]
-            # Reverse crash at section boundaries
-            if i > 0 and sec_type in ('chorus','verse','drop','bridge'):
+                    silence_mask[silence_start:silence_end] *= .15
+
+                # Riser, impact, crash — ONLY if user has imported sounds
+                if has_any_drums:
+                    # Riser
+                    riser_dur = int(2 * spb_sec * self.sr)
+                    riser_start = max(0, sec_start - riser_dur)
+                    actual_dur = sec_start - riser_start
+                    if actual_dur > 0:
+                        t = np.linspace(0, 1, actual_dur)
+                        riser = np.random.randn(actual_dur).astype(np.float32) * (t ** 2.5) * .22
+                        try:
+                            b, coeff = signal.butter(2, 3000 / (self.sr / 2), 'high')
+                            riser = signal.lfilter(b, coeff, riser)
+                        except Exception:
+                            pass
+                        end = min(riser_start + actual_dur, tot)
+                        a[riser_start:end] += riser[:end - riser_start]
+
+                    # Impact
+                    if sec_start < tot:
+                        impact_dur = int(.2 * self.sr)
+                        t_imp = np.linspace(0, .2, impact_dur)
+                        boom = np.sin(2 * np.pi * 45 * t_imp) * np.exp(-t_imp * 12) * .5
+                        burst = np.random.randn(impact_dur) * np.exp(-t_imp * 25) * .18
+                        impact = (boom + burst).astype(np.float32)
+                        end = min(sec_start + impact_dur, tot)
+                        a[sec_start:end] += impact[:end - sec_start]
+
+            # Reverse crash — only if user has drum samples
+            if i > 0 and sec_type in ('chorus', 'verse', 'drop', 'bridge') and has_any_drums:
                 crash_dur = int(spb_sec * self.sr)
                 crash_start = max(0, sec_start - crash_dur)
                 if crash_dur > 0 and crash_start < tot:
                     t_c = np.linspace(0, 1, crash_dur)
                     crash = np.random.randn(crash_dur).astype(np.float32)
-                    try: b, coeff = signal.butter(2, 4000/(self.sr/2), 'high'); crash = signal.lfilter(b, coeff, crash)
-                    except: pass
+                    try:
+                        b, coeff = signal.butter(2, 4000 / (self.sr / 2), 'high')
+                        crash = signal.lfilter(b, coeff, crash)
+                    except Exception:
+                        pass
                     crash *= (t_c ** 1.5) * .1
                     end = min(crash_start + crash_dur, tot)
                     a[crash_start:end] += crash[:end - crash_start]
-            # FX sample
+
+            # FX user sample at boundary
             if i > 0 and sec_start < tot and has_fx:
                 end = min(sec_start + len(fx), tot)
                 a[sec_start:end] += fx[:end - sec_start] * .35
+
             bar_offset += bars
         return a, silence_mask
 
