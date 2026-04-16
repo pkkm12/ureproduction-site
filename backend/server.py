@@ -146,7 +146,7 @@ class BeatResponse(BaseModel):
 
 @api_router.get("/")
 async def root():
-    return {"message": "Trap Studio Pro API"}
+    return {"message": "BeatmakerKiller API"}
 
 
 @api_router.post("/samples/upload")
@@ -261,7 +261,7 @@ async def generate_beat(request: BeatGenerateRequest):
             logger.warning(f"MIDI export failed: {e}")
 
     info_txt = (
-        f"Trap Studio Pro - Projet\n\n"
+        f"BeatmakerKiller - Projet\n\n"
         f"BPM: {request.bpm}\n"
         f"Tonalite: {request.key} {request.scale}\n"
         f"Style: {request.style}\n"
@@ -365,6 +365,66 @@ async def get_beat_info_txt(beat_id: str):
     if not os.path.exists(fp):
         raise HTTPException(404, "Info file not available")
     return FileResponse(fp, media_type="text/plain", filename=f"info_{beat_id[:8]}.txt")
+
+
+@api_router.get("/beats/{beat_id}/zip")
+async def get_beat_zip(beat_id: str):
+    """Export full project as ZIP: master WAV + stems + MIDI + info."""
+    import zipfile
+    beat = await db.beats.find_one({"id": beat_id}, {"_id": 0})
+    if not beat:
+        raise HTTPException(404, "Beat not found")
+    bd = beat.get("beat_dir", str(BEATS_DIR / beat_id))
+    info = beat.get("info", {})
+    zip_name = f"BeatmakerKiller_{beat.get('style','beat')}_{beat.get('bpm',140)}bpm_{beat_id[:8]}.zip"
+    zip_path = os.path.join(bd, zip_name)
+
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+        # Master WAV
+        master_path = os.path.join(bd, "master.wav")
+        if os.path.exists(master_path):
+            zf.write(master_path, f"master_{beat_id[:8]}.wav")
+        # Stems
+        for stem in beat.get("stems", ["drums", "melody", "harmony", "bass", "fx"]):
+            stem_path = os.path.join(bd, f"{stem}.wav")
+            if os.path.exists(stem_path):
+                zf.write(stem_path, f"stems/{stem}.wav")
+        # MIDI
+        midi_path = os.path.join(bd, "composition.mid")
+        if os.path.exists(midi_path):
+            zf.write(midi_path, "midi/composition.mid")
+        # Info
+        info_path = os.path.join(bd, "info.txt")
+        if os.path.exists(info_path):
+            zf.write(info_path, "info.txt")
+        info_json = os.path.join(bd, "info.json")
+        if os.path.exists(info_json):
+            zf.write(info_json, "info.json")
+        # README for FL Studio
+        readme = (
+            "BEATMAKERKILLER - Projet Export\n"
+            "================================\n\n"
+            f"BPM: {info.get('bpm', 140)}\n"
+            f"Tonalite: {info.get('key', 'C minor')}\n"
+            f"Style: {info.get('style', 'dark trap')}\n"
+            f"Mood: {info.get('mood', 'dark')}\n"
+            f"Score: {info.get('score', {}).get('overall', 0)}/100\n"
+            f"Duree: {info.get('duration_seconds', 0)}s\n\n"
+            "FICHIERS:\n"
+            "- master_*.wav     → Beat complet\n"
+            "- stems/           → Pistes separees (drums, melody, harmony, bass, fx)\n"
+            "- midi/            → Fichier MIDI 10 pistes\n\n"
+            "IMPORT DANS FL STUDIO:\n"
+            "1. Ouvre FL Studio\n"
+            "2. File > Import > Audio/MIDI\n"
+            "3. Importe le fichier MIDI pour avoir les patterns\n"
+            "4. OU importe les stems WAV directement dans le Playlist\n"
+            f"5. Regle le BPM sur {info.get('bpm', 140)}\n"
+            "6. Tu peux remplacer les sons par tes propres plugins\n"
+        )
+        zf.writestr("LISEZ-MOI.txt", readme)
+
+    return FileResponse(zip_path, media_type="application/zip", filename=zip_name)
 
 
 @api_router.delete("/beats/{beat_id}")
@@ -571,7 +631,7 @@ async def improve_beat(beat_id: str):
         except Exception:
             pass
     with open(beat_dir / "info.txt", "w") as f:
-        f.write(f"Trap Studio Pro - Improved\nBPM: {bpm_val}\nKey: {key_val} {scale_val}\nStyle: {style}\n")
+        f.write(f"BeatmakerKiller - Improved\nBPM: {bpm_val}\nKey: {key_val} {scale_val}\nStyle: {style}\n")
 
     waveform = beat_engine.get_waveform(master, 200)
     now = datetime.now(timezone.utc).isoformat()
@@ -683,7 +743,7 @@ async def regenerate_part(beat_id: str, request: RegeneratePartRequest):
         except Exception:
             pass
     with open(beat_dir / "info.txt", "w") as f:
-        f.write(f"Trap Studio Pro - Partial Regen ({request.part})\nBPM: {orig['bpm']}\nKey: {orig['key']} {orig['scale']}\nStyle: {orig['style']}\n")
+        f.write(f"BeatmakerKiller - Partial Regen ({request.part})\nBPM: {orig['bpm']}\nKey: {orig['key']} {orig['scale']}\nStyle: {orig['style']}\n")
 
     waveform = beat_engine.get_waveform(master, 200)
     now = datetime.now(timezone.utc).isoformat()
@@ -726,7 +786,7 @@ if DESKTOP_MODE:
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR / "static")), name="react-static")
 
     DIAGNOSTIC_HTML = """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Trap Studio Pro</title>
+<html><head><meta charset="utf-8"><title>BeatmakerKiller</title>
 <style>body{margin:0;background:#09090B;color:#fff;font-family:'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
 .box{max-width:500px;padding:40px;text-align:center}
 .logo{width:56px;height:56px;background:#F94144;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-size:28px;margin-bottom:16px}

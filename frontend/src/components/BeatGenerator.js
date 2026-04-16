@@ -310,6 +310,7 @@ export default function BeatGenerator() {
     if (type === "master") { a.href = `${API}/beats/${currentBeat.id}/audio`; a.download = currentBeat.filename; }
     else if (type === "midi") { a.href = `${API}/beats/${currentBeat.id}/midi`; a.download = `composition_${currentBeat.id.slice(0, 8)}.mid`; }
     else if (type === "info_txt") { a.href = `${API}/beats/${currentBeat.id}/info_txt`; a.download = `info_${currentBeat.id.slice(0, 8)}.txt`; }
+    else if (type === "zip") { a.href = `${API}/beats/${currentBeat.id}/zip`; a.download = `BeatmakerKiller_${currentBeat.id.slice(0, 8)}.zip`; }
     else { a.href = `${API}/beats/${currentBeat.id}/stem/${type}`; a.download = `${type}_${currentBeat.id.slice(0, 8)}.wav`; }
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
   };
@@ -518,8 +519,12 @@ export default function BeatGenerator() {
                   <span className="font-mono text-[9px] tracking-wider uppercase text-[#8A8A93]">SCORE QUALITE</span>
                   <span className="font-mono text-xl font-bold text-white">{currentBeat.info.score.overall}<span className="text-[#8A8A93] text-xs">/100</span></span>
                 </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {[{k:"density",l:"Densite",c:"#F94144"},{k:"energy",l:"Energie",c:"#F59E0B"},{k:"groove",l:"Groove",c:"#4361EE"},{k:"balance",l:"Balance",c:"#10B981"},{k:"variety",l:"Variete",c:"#8B5CF6"}].map(({k,l,c}) => (
+                <div className="grid grid-cols-3 gap-x-3 gap-y-1">
+                  {[
+                    {k:"groove",l:"Groove",c:"#4361EE"},{k:"bounce",l:"Bounce",c:"#F94144"},{k:"energy",l:"Energie",c:"#F59E0B"},
+                    {k:"musicality",l:"Musicalite",c:"#8B5CF6"},{k:"variety",l:"Variete",c:"#10B981"},{k:"structure",l:"Structure",c:"#EC4899"},
+                    {k:"density",l:"Densite",c:"#6366F1"},{k:"balance",l:"Balance",c:"#14B8A6"},{k:"credibility",l:"Credibilite",c:"#F97316"},
+                  ].map(({k,l,c}) => (
                     <div key={k} className="text-center">
                       <div className="h-1 bg-[#27272A] rounded-full overflow-hidden mb-1">
                         <div className="h-full rounded-full transition-all" style={{width:`${currentBeat.info.score[k] || 0}%`, backgroundColor: c}} />
@@ -620,6 +625,8 @@ export default function BeatGenerator() {
                         <hr className="border-[#27272A] my-1" />
                         <button onClick={() => { handleDownload("midi"); setStemOpen(false); }} className="w-full text-left px-3 py-1 font-mono text-[9px] uppercase tracking-wider text-[#4361EE] hover:bg-[#1D1D21]">MIDI 10-TRACK</button>
                         <button onClick={() => { handleDownload("info_txt"); setStemOpen(false); }} className="w-full text-left px-3 py-1 font-mono text-[9px] uppercase tracking-wider text-[#8A8A93] hover:bg-[#1D1D21]">INFO TXT</button>
+                        <hr className="border-[#27272A] my-1" />
+                        <button data-testid="export-zip" onClick={() => { handleDownload("zip"); setStemOpen(false); }} className="w-full text-left px-3 py-1 font-mono text-[9px] uppercase tracking-wider text-[#F59E0B] hover:bg-[#1D1D21] font-bold">ZIP COMPLET</button>
                       </div>
                     )}
                   </div>

@@ -1111,38 +1111,100 @@ class TrapBeatEngine:
         midi_data = self.generate_midi(bpm, all_p)
         return master, stems, structure, info, midi_data
 
-    # ── ADVANCED SCORING ──
+    # ── ADVANCED SCORING (9 sub-scores) ──
     def score_beat(self, master, stems):
         total = max(len(master), 1)
-        # Density
+
+        # 1. Density: how much audio is active
         active = np.sum(np.abs(master) > .005) / total
         density = min(100, int(active * 120))
-        # Energy: dynamic range across sections
-        n_chunks = 8; cs = total // max(n_chunks, 1)
+
+        # 2. Energy: dynamic range across 8 sections
+        n_chunks = 8
+        cs = total // max(n_chunks, 1)
         rms_chunks = [float(np.sqrt(np.mean(master[i*cs:(i+1)*cs]**2))) for i in range(n_chunks)]
         if rms_chunks and max(rms_chunks) > 0:
             energy = min(100, int((max(rms_chunks) - min(rms_chunks)) / max(rms_chunks) * 200))
-        else: energy = 0
-        # Balance
+        else:
+            energy = 0
+
+        # 3. Balance: stem volume distribution
         stem_rms = [float(np.sqrt(np.mean(a**2))) for a in stems.values() if np.any(a)]
         if stem_rms and np.mean(stem_rms) > 0:
             balance = max(0, min(100, int((1.0 - np.std(stem_rms) / np.mean(stem_rms)) * 100)))
-        else: balance = 50
-        # Groove
+        else:
+            balance = 50
+
+        # 4. Groove: fine amplitude variation (musical dynamics)
         fine_cs = max(1, total // 100)
         fine_rms = [float(np.sqrt(np.mean(master[i*fine_cs:(i+1)*fine_cs]**2)))
-                    for i in range(min(100, total // max(fine_cs,1)))]
+                    for i in range(min(100, total // max(fine_cs, 1)))]
         if fine_rms and np.mean(fine_rms) > 0:
             groove = min(100, int(np.std(fine_rms) / np.mean(fine_rms) * 150))
-        else: groove = 0
-        # Variety: how different are the 8 chunks from each other
+        else:
+            groove = 0
+
+        # 5. Variety: how different consecutive sections are
         if len(rms_chunks) >= 4:
             chunk_diffs = [abs(rms_chunks[i] - rms_chunks[i+1]) for i in range(len(rms_chunks)-1)]
             variety = min(100, int(np.mean(chunk_diffs) / max(np.mean(rms_chunks), .001) * 300))
-        else: variety = 50
-        overall = int(density*.2 + energy*.2 + balance*.15 + groove*.2 + variety*.25)
-        return {'density': density, 'energy': energy, 'balance': balance,
-                'groove': groove, 'variety': variety, 'overall': overall}
+        else:
+            variety = 50
+
+        # 6. Bounce: kick/808 interaction (drums vs bass correlation)
+        drums_rms = float(np.sqrt(np.mean(stems.get('drums', np.zeros(1))**2)))
+        bass_rms = float(np.sqrt(np.mean(stems.get('bass', np.zeros(1))**2)))
+        if drums_rms > 0 and bass_rms > 0:
+            bounce = min(100, int((drums_rms + bass_rms) / max(drums_rms, bass_rms) * 70))
+        elif drums_rms > 0 or bass_rms > 0:
+            bounce = 40
+        else:
+            bounce = 20
+
+        # 7. Musicality: melody presence and activity
+        mel_rms = float(np.sqrt(np.mean(stems.get('melody', np.zeros(1))**2)))
+        harm_rms = float(np.sqrt(np.mean(stems.get('harmony', np.zeros(1))**2)))
+        if mel_rms > 0:
+            mel_activity = np.sum(np.abs(stems['melody']) > .01) / total
+            musicality = min(100, int(mel_activity * 150 + (30 if harm_rms > .001 else 0)))
+        else:
+            musicality = 20
+
+        # 8. Structure: energy progression (should rise then fall)
+        if len(rms_chunks) >= 4:
+            first_half = np.mean(rms_chunks[:len(rms_chunks)//2])
+            second_half = np.mean(rms_chunks[len(rms_chunks)//2:])
+            mid_peak = max(rms_chunks[len(rms_chunks)//3:2*len(rms_chunks)//3]) if len(rms_chunks) > 3 else 0
+            avg = np.mean(rms_chunks)
+            if avg > 0:
+                has_arc = (mid_peak > first_half) and (mid_peak >= second_half * 0.8)
+                structure_score = min(100, int(60 + (40 if has_arc else 0)))
+            else:
+                structure_score = 30
+        else:
+            structure_score = 50
+
+        # 9. Credibility: combination of key trap elements present
+        has_drums = drums_rms > .005
+        has_bass = bass_rms > .005
+        has_melody = mel_rms > .005
+        has_variety = variety > 25
+        has_groove = groove > 20
+        cred_pts = sum([has_drums * 25, has_bass * 25, has_melody * 20, has_variety * 15, has_groove * 15])
+        credibility = min(100, cred_pts)
+
+        overall = int(
+            density * .10 + energy * .12 + balance * .08 + groove * .15 +
+            variety * .12 + bounce * .13 + musicality * .10 +
+            structure_score * .10 + credibility * .10
+        )
+
+        return {
+            'density': density, 'energy': energy, 'balance': balance,
+            'groove': groove, 'variety': variety, 'bounce': bounce,
+            'musicality': musicality, 'structure': structure_score,
+            'credibility': credibility, 'overall': overall,
+        }
 
     def save_wav(self, audio, fp):
         d = np.clip(audio * 32767, -32768, 32767).astype(np.int16)
