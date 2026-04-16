@@ -168,6 +168,9 @@ export default function BeatGenerator() {
   const [isQualityMax, setIsQualityMax] = useState(false);
   const [qualityWorkflow, setQualityWorkflow] = useState(null);
   const [regenPart, setRegenPart] = useState(null); // which part is regenerating
+  const [kits, setKits] = useState([]);
+  const [kitName, setKitName] = useState("");
+  const [autoDetectResult, setAutoDetectResult] = useState(null);
   const audioRef = useRef(null);
   const progressRef = useRef(null);
 
@@ -180,7 +183,8 @@ export default function BeatGenerator() {
     } catch (e) {}
   }, []);
   const fetchBeats = useCallback(async () => { try { const r = await axios.get(`${API}/beats`); setBeats(r.data); } catch (e) {} }, []);
-  useEffect(() => { fetchSamples(); fetchBeats(); }, [fetchSamples, fetchBeats]);
+  const fetchKits = useCallback(async () => { try { const r = await axios.get(`${API}/kits`); setKits(r.data); } catch (e) {} }, []);
+  useEffect(() => { fetchSamples(); fetchBeats(); fetchKits(); }, [fetchSamples, fetchBeats, fetchKits]);
   useEffect(() => { return () => { if (progressRef.current) clearInterval(progressRef.current); if (audioRef.current) audioRef.current.pause(); }; }, []);
 
   const handleSampleUpload = async (type, file) => {
@@ -192,6 +196,44 @@ export default function BeatGenerator() {
     } catch (e) { toast.error("Erreur upload"); }
   };
   const handleSampleDelete = async (type) => { try { await axios.delete(`${API}/samples/${type}`); fetchSamples(); } catch (e) {} };
+
+  const handleAutoUpload = async (file) => {
+    if (!file?.name?.toLowerCase().endsWith(".wav")) { toast.error("WAV uniquement"); return; }
+    const fd = new FormData(); fd.append("file", file);
+    try {
+      const r = await axios.post(`${API}/samples/auto-upload`, fd);
+      const d = r.data;
+      setAutoDetectResult(d);
+      if (d.confidence >= 70) {
+        toast.success(`${d.type.toUpperCase()} detecte (${d.confidence}%)`);
+      } else {
+        toast(`${d.type.toUpperCase()} detecte (${d.confidence}%) — verifie le placement`, { duration: 5000 });
+      }
+      fetchSamples();
+      setTimeout(() => setAutoDetectResult(null), 8000);
+    } catch (e) { toast.error("Erreur auto-detection"); }
+  };
+
+  const handleSaveKit = async () => {
+    const name = kitName.trim() || `Kit ${new Date().toLocaleDateString()}`;
+    try {
+      const r = await axios.post(`${API}/kits/save`, `name=${encodeURIComponent(name)}`, { headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+      toast.success(`Kit "${r.data.name}" sauvegarde (${r.data.sample_count} sons)`);
+      setKitName(""); fetchKits();
+    } catch (e) { toast.error("Erreur sauvegarde kit"); }
+  };
+
+  const handleLoadKit = async (kitId, name) => {
+    try {
+      await axios.post(`${API}/kits/${kitId}/load`);
+      toast.success(`Kit "${name}" charge`);
+      fetchSamples();
+    } catch (e) { toast.error("Erreur chargement kit"); }
+  };
+
+  const handleDeleteKit = async (kitId) => {
+    try { await axios.delete(`${API}/kits/${kitId}`); fetchKits(); } catch (e) {}
+  };
 
   const startProgress = () => {
     if (progressRef.current) clearInterval(progressRef.current);
@@ -357,8 +399,34 @@ export default function BeatGenerator() {
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          {/* LEFT: Samples */}
+          {/* LEFT: Samples + Auto-detect + Kits */}
           <div className="lg:col-span-3 space-y-3">
+            {/* Auto-drop zone */}
+            <div data-testid="auto-drop-zone"
+              onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add("border-[#F94144]","bg-[#F94144]/5"); }}
+              onDragLeave={e => { e.currentTarget.classList.remove("border-[#F94144]","bg-[#F94144]/5"); }}
+              onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove("border-[#F94144]","bg-[#F94144]/5"); const f = e.dataTransfer.files[0]; if (f) handleAutoUpload(f); }}
+              className="border-2 border-dashed border-[#27272A] rounded-sm p-3 text-center cursor-pointer transition-all hover:border-[#3f3f46]"
+              onClick={() => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".wav"; inp.onchange = e => { if (e.target.files[0]) handleAutoUpload(e.target.files[0]); }; inp.click(); }}>
+              <Upload className="w-5 h-5 text-[#8A8A93] mx-auto mb-1" />
+              <p className="font-mono text-[9px] text-white uppercase tracking-wider">DROP WAV ICI</p>
+              <p className="font-mono text-[7px] text-[#8A8A93]">Auto-detection intelligente</p>
+            </div>
+
+            {/* Auto-detect result */}
+            {autoDetectResult && (
+              <div data-testid="auto-detect-result" className="control-panel rounded-sm p-2.5 border-[#10B981]/30">
+                <p className="font-mono text-[8px] text-[#10B981] uppercase tracking-wider mb-1">DETECTE</p>
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] text-white font-bold">{autoDetectResult.type?.toUpperCase()}</span>
+                  <span className={`font-mono text-[10px] font-bold ${autoDetectResult.confidence >= 70 ? "text-[#10B981]" : "text-[#F59E0B]"}`}>{autoDetectResult.confidence}%</span>
+                </div>
+                {autoDetectResult.confidence < 70 && (
+                  <p className="font-mono text-[7px] text-[#F59E0B] mt-1">Confiance faible — verifie le placement</p>
+                )}
+              </div>
+            )}
+
             <div className="control-panel rounded-sm p-3">
               <div className="flex items-center gap-2 mb-2"><Music className="w-3 h-3 text-[#8A8A93]" /><span className="font-mono text-[10px] tracking-[0.15em] uppercase text-[#8A8A93]">MES SONS</span></div>
               {SAMPLE_CATS.map(cat => (
@@ -369,8 +437,28 @@ export default function BeatGenerator() {
                   </div>
                 </div>
               ))}
-              <p className="font-mono text-[7px] text-[#8A8A93] mt-2">Importe tes WAV (multi-samples supportes). Sans sample = silence.</p>
-              <p className="font-mono text-[7px] text-[#4361EE] mt-0.5">Importe → Genere → Exporte</p>
+              <p className="font-mono text-[7px] text-[#8A8A93] mt-2">Importe tes WAV ou utilise l'auto-detection.</p>
+            </div>
+
+            {/* KITS */}
+            <div data-testid="kits-panel" className="control-panel rounded-sm p-3">
+              <div className="flex items-center gap-2 mb-2"><FolderOpen className="w-3 h-3 text-[#F59E0B]" /><span className="font-mono text-[9px] tracking-wider uppercase text-[#F59E0B]">KITS</span></div>
+              <div className="flex gap-1 mb-2">
+                <input data-testid="kit-name-input" type="text" value={kitName} onChange={e => setKitName(e.target.value)} placeholder="Nom du kit..."
+                  className="flex-1 bg-[#09090B] border border-[#27272A] rounded-sm px-2 py-1 font-mono text-[9px] text-white placeholder:text-[#8A8A93]/40 focus:border-[#F59E0B] outline-none" />
+                <button data-testid="save-kit-btn" onClick={handleSaveKit} className="px-2 py-1 bg-[#F59E0B]/15 border border-[#F59E0B]/30 rounded-sm font-mono text-[8px] text-[#F59E0B] uppercase hover:bg-[#F59E0B]/25 transition-colors">SAVE</button>
+              </div>
+              {kits.length === 0 ? <p className="font-mono text-[7px] text-[#8A8A93]">Aucun kit sauvegarde</p> : (
+                <div className="space-y-1 max-h-24 overflow-y-auto">
+                  {kits.map(k => (
+                    <div key={k.id} className="flex items-center justify-between group">
+                      <button data-testid={`load-kit-${k.id}`} onClick={() => handleLoadKit(k.id, k.name)}
+                        className="flex-1 text-left font-mono text-[8px] text-white hover:text-[#F59E0B] truncate transition-colors">{k.name} <span className="text-[#8A8A93]">({k.sample_count})</span></button>
+                      <button onClick={() => handleDeleteKit(k.id)} className="opacity-0 group-hover:opacity-100 transition-opacity"><X className="w-2.5 h-2.5 text-[#8A8A93] hover:text-[#F94144]" /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

@@ -13,6 +13,7 @@ from typing import List, Optional
 import uuid
 from datetime import datetime, timezone
 from audio_engine import TrapBeatEngine
+from sample_analyzer import classify_sample
 import numpy as np
 
 ROOT_DIR = Path(__file__).parent
@@ -192,10 +193,167 @@ async def list_samples():
 async def delete_sample(sample_type: str):
     if sample_type not in VALID_SAMPLE_TYPES:
         raise HTTPException(400, "Invalid sample type")
-    # Delete all files for this type
     for f in SAMPLES_DIR.glob(f"{sample_type}*.wav"):
         os.remove(f)
     return {"message": f"All {sample_type} samples deleted"}
+
+
+@api_router.post("/samples/auto-upload")
+async def auto_upload_sample(file: UploadFile = File(...)):
+    """Upload a WAV file, auto-detect its type, return classification with confidence."""
+    if not file.filename.lower().endswith('.wav'):
+        raise HTTPException(400, "Only WAV files accepted")
+
+    # Save to temp for analysis
+    temp_path = SAMPLES_DIR / f"_temp_{uuid.uuid4().hex[:8]}.wav"
+    content = await file.read()
+    with open(temp_path, "wb") as f:
+        f.write(content)
+
+    # Classify
+    result = classify_sample(str(temp_path))
+    detected_type = result['category']
+    confidence = result['confidence']
+
+    # Move to correct slot
+    existing = sorted(SAMPLES_DIR.glob(f"{detected_type}_*.wav"))
+    idx = len(existing) + 1
+    final_path = SAMPLES_DIR / f"{detected_type}_{idx}.wav"
+    primary = SAMPLES_DIR / f"{detected_type}.wav"
+    os.rename(temp_path, final_path)
+    if idx == 1:
+        shutil.copy2(final_path, primary)
+
+    count = len(list(SAMPLES_DIR.glob(f"{detected_type}_*.wav")))
+    logger.info(f"Auto-detected: {file.filename} → {detected_type} ({confidence}%)")
+
+    return {
+        "type": detected_type,
+        "confidence": confidence,
+        "filename": file.filename,
+        "loaded": True,
+        "count": count,
+        "all_scores": result.get('all_scores', {}),
+        "features": result.get('features', {}),
+    }
+
+
+@api_router.post("/samples/reassign")
+async def reassign_sample(filename: str = Form(...), new_type: str = Form(...)):
+    """Manually reassign a sample to a different type (correct auto-detection)."""
+    if new_type not in VALID_SAMPLE_TYPES:
+        raise HTTPException(400, f"Invalid type. Use: {VALID_SAMPLE_TYPES}")
+    # Find the file across all types
+    found = None
+    old_type = None
+    for st in VALID_SAMPLE_TYPES:
+        for f in SAMPLES_DIR.glob(f"{st}_*.wav"):
+            if f.name == filename:
+                found = f
+                old_type = st
+                break
+        if found:
+            break
+    if not found:
+        raise HTTPException(404, "File not found")
+    # Move to new type
+    existing = sorted(SAMPLES_DIR.glob(f"{new_type}_*.wav"))
+    idx = len(existing) + 1
+    new_path = SAMPLES_DIR / f"{new_type}_{idx}.wav"
+    os.rename(found, new_path)
+    # Update primary
+    if not list(SAMPLES_DIR.glob(f"{new_type}.wav")):
+        shutil.copy2(new_path, SAMPLES_DIR / f"{new_type}.wav")
+    # Clean old primary if no more files
+    if old_type and not list(SAMPLES_DIR.glob(f"{old_type}_*.wav")):
+        old_primary = SAMPLES_DIR / f"{old_type}.wav"
+        if old_primary.exists():
+            os.remove(old_primary)
+    return {"old_type": old_type, "new_type": new_type, "filename": new_path.name}
+
+
+# ── KITS ──
+KITS_DIR = Path("/tmp/kits")
+KITS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+@api_router.post("/kits/save")
+async def save_kit(name: str = Form(...)):
+    """Save current loaded samples as a named kit."""
+    kit_id = str(uuid.uuid4())
+    kit_dir = KITS_DIR / kit_id
+    kit_dir.mkdir(parents=True, exist_ok=True)
+
+    samples_info = []
+    for st in VALID_SAMPLE_TYPES:
+        files = sorted(SAMPLES_DIR.glob(f"{st}_*.wav"))
+        for f in files:
+            dest = kit_dir / f.name
+            shutil.copy2(f, dest)
+            samples_info.append({"type": st, "filename": f.name})
+
+    kit_doc = {
+        "id": kit_id,
+        "name": name,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "samples": samples_info,
+        "sample_count": len(samples_info),
+    }
+    await db.kits.insert_one(kit_doc)
+    logger.info(f"Kit saved: {name} ({len(samples_info)} samples)")
+    return {"id": kit_id, "name": name, "sample_count": len(samples_info)}
+
+
+@api_router.get("/kits")
+async def list_kits():
+    """List all saved kits."""
+    kits = await db.kits.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return kits
+
+
+@api_router.post("/kits/{kit_id}/load")
+async def load_kit(kit_id: str):
+    """Load a saved kit: replace all current samples."""
+    kit = await db.kits.find_one({"id": kit_id}, {"_id": 0})
+    if not kit:
+        raise HTTPException(404, "Kit not found")
+    kit_dir = KITS_DIR / kit_id
+    if not kit_dir.exists():
+        raise HTTPException(404, "Kit files not found")
+
+    # Clear current samples
+    for f in SAMPLES_DIR.glob("*.wav"):
+        os.remove(f)
+
+    # Copy kit samples
+    loaded = []
+    for f in kit_dir.glob("*.wav"):
+        dest = SAMPLES_DIR / f.name
+        shutil.copy2(f, dest)
+        loaded.append(f.name)
+        # Set primary
+        parts = f.stem.split("_")
+        if len(parts) >= 2 and parts[-1] == "1":
+            st = "_".join(parts[:-1])
+            primary = SAMPLES_DIR / f"{st}.wav"
+            if not primary.exists():
+                shutil.copy2(f, primary)
+
+    logger.info(f"Kit loaded: {kit['name']} ({len(loaded)} files)")
+    return {"name": kit["name"], "loaded_files": len(loaded)}
+
+
+@api_router.delete("/kits/{kit_id}")
+async def delete_kit(kit_id: str):
+    """Delete a saved kit."""
+    kit = await db.kits.find_one({"id": kit_id}, {"_id": 0})
+    if not kit:
+        raise HTTPException(404, "Kit not found")
+    kit_dir = KITS_DIR / kit_id
+    if kit_dir.exists():
+        shutil.rmtree(kit_dir, ignore_errors=True)
+    await db.kits.delete_one({"id": kit_id})
+    return {"message": f"Kit '{kit['name']}' deleted"}
 
 
 @api_router.get("/presets")
